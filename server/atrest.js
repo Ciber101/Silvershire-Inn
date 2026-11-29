@@ -175,6 +175,43 @@ module.exports = function createAtRest(DATA_DIR) {
 
     lock() { DK = null; },
 
+    /**
+     * Step-by-step check of a master password and / or recovery key, changing nothing: which
+     * layer fails (Windows key, the password, the data files). For CHECK_VAULT.bat.
+     */
+    diagnose(pw, recovery) {
+      const out = [];
+      const r = readRing();
+      if (!r) { out.push('Keyring file: MISSING'); return out; }
+      out.push('Keyring file: found (made ' + r.created + ', last changed ' + r.changed + ', master password ' + (r.hasPassword ? 'set' : 'not set') + ')');
+      out.push('Data files: ' + (sealedDataExists() ? 'encrypted' : 'not encrypted yet'));
+      let inner = null;
+      try { inner = unwrapOuter(r); out.push('Windows layer (this Windows account): OK'); }
+      catch (e) { out.push('Windows layer (this Windows account): FAILED - ' + e.message.split('\n')[0]); }
+      if (pw != null && inner) {
+        let k = null;
+        if (r.hasPassword) {
+          try { const j = JSON.parse(inner.toString('utf8')); k = ungcm(kek(String(pw), Buffer.from(j.salt, 'base64')), Buffer.from(j.w, 'base64')); out.push('Master password: CORRECT'); }
+          catch (_) { out.push('Master password: does NOT match (' + String(pw).length + ' characters typed)'); }
+        } else { k = inner; out.push('Master password: none is set'); }
+        if (k) {
+          out.push('Key check: ' + (keyOk(k, r) ? 'OK' : 'FAILED'));
+          out.push('Opens the data files: ' + (probeOk(k) ? 'YES' : 'NO'));
+        }
+      }
+      if (recovery != null) {
+        const clean = String(recovery).replace(/[^A-Za-z0-9+/=]/g, '');
+        const k = Buffer.from(clean, 'base64');
+        out.push('Recovery key: ' + clean.length + ' characters (a real one has 44, ending in =)');
+        if (k.length !== 32) out.push('Recovery key: wrong length, a character is missing or extra');
+        else {
+          out.push('Recovery key matches this vault: ' + (keyOk(k, r) ? 'YES' : 'NO'));
+          out.push('Recovery key opens the data files: ' + (probeOk(k) ? 'YES' : 'NO'));
+        }
+      }
+      return out;
+    },
+
     /** Is [pw] the master password? (Checks only; nothing changes.) */
     checkPassword(pw) {
       try {

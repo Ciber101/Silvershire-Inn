@@ -3490,7 +3490,7 @@ async function load() {
   }
   const lockedBox = s.locked ? '<div class="card"><h1 class="bad">Locked</h1><p>Nothing on this PC can be read and nobody can use the server until it is unlocked.</p>' +
       (s.error ? '<p class="bad">' + esc(s.error) + '</p>' : '') +
-      '<input type="password" id="upw" placeholder="Master password" autocomplete="off" onkeydown="if(event.key===\\'Enter\\')unlock()"><button onclick="unlock()">Unlock</button>' +
+      '<input type="password" id="upw" placeholder="Master password" autocomplete="current-password" onkeydown="if(event.key===\\'Enter\\')unlock()"><button onclick="unlock()">Unlock</button>' +
       '<p class="hint" style="margin-top:14px">Moved to another PC or Windows account? Paste the recovery key instead:</p><input id="rk" placeholder="Recovery key"><button onclick="recover()">Use recovery key</button><p id="umsg" class="bad"></p></div>' : '';
   const openBox = s.locked ? '' :
     '<div class="card"><h1 class="ok">Unlocked</h1><p>Everything the server keeps on this PC is encrypted. ' +
@@ -3501,10 +3501,12 @@ async function load() {
     '<div class="card"><h2>Master password</h2><p>' + (s.hasPassword ? 'Change it, or leave the new one empty to remove it.' : 'Optional. With one set, the server stays locked after every start until it is entered here (or in the server window), and you can lock it any time.') + '</p>' +
     (s.hasPassword ? '<input type="password" id="cur" placeholder="Current master password (the one you unlock with)">' : '') +
     '<input type="password" id="np1" placeholder="New master password (a long phrase is best)"><input type="password" id="np2" placeholder="New master password again"><button onclick="setPw()">Save</button><p id="pmsg"></p></div>' +
-    '<div class="card"><h2>Server and admin passwords</h2><p>Kept encrypted in the vault, so nobody can change them by editing a file. These are NOT the master password: the server password is the one phones and browsers sign in with, the admin password opens this panel. To change one, enter its current password, or your master password if you forgot it.</p>' +
-    '<select id="pwWhich" style="width:100%;background:#0d0d14;color:#ddd;border:1px solid #333;border-radius:8px;padding:10px;margin-bottom:10px"><option value="server">Server password (phones and browsers)</option><option value="admin">Admin password (this panel)</option></select>' +
-    '<input type="password" id="spCur" placeholder="Current password of the one picked above, or your master password"><input type="password" id="spN1" placeholder="New password"><input type="password" id="spN2" placeholder="New password again">' +
-    '<button onclick="setSp()">Change</button><p id="spmsg" class="hint"></p></div>' +
+    '<div class="card"><h2>Server password</h2><p>The password phones and browsers sign in to this server with (everyone who uses it). Not the master password. Enter the current server password, or your master password if you forgot it.</p>' +
+    '<input type="password" id="svCur" placeholder="Current server password (or your master password)"><input type="password" id="svN1" placeholder="New server password"><input type="password" id="svN2" placeholder="New server password again">' +
+    '<button onclick="setSp(\\'server\\')">Change server password</button><p id="svmsg" class="hint"></p></div>' +
+    '<div class="card"><h2>Admin password</h2><p>Opens the admin panel (and this page when the server is already unlocked). Not the master password. Enter the current admin password, or your master password if you forgot it.</p>' +
+    '<input type="password" id="adCur" placeholder="Current admin password (or your master password)"><input type="password" id="adN1" placeholder="New admin password"><input type="password" id="adN2" placeholder="New admin password again">' +
+    '<button onclick="setSp(\\'admin\\')">Change admin password</button><p id="admsg" class="hint"></p></div>' +
     '<div class="card"><h2>Recovery key</h2><p>The only way back in if Windows is reinstalled, this PC dies, or the keyring file is lost. Write it down and keep it somewhere safe, away from this PC. Anyone with it (and the files) can read everything.</p>' +
     (s.hasPassword ? '<input type="password" id="rkpw" placeholder="Master password">' : '') + '<button onclick="showRk()">Show recovery key</button><div id="rkout"></div></div>' +
     '<div class="card"><h2>Panic phrase locks the server</h2><p>' + (s.hasPassword ? 'When one of these accounts uses its panic phrase, the whole server locks too (master password to open).' : 'Needs a master password first (without one the server would just unlock itself again).') + '</p>' +
@@ -3519,14 +3521,16 @@ async function load() {
    each box wants. */
 function tidyInputs() {
   document.querySelectorAll('#app input[type=password]').forEach(i => {
-    if (i.id === 'apw') return;                       // the admin sign-in may be filled in
+    // The unlock and sign-in boxes may be filled in by the browser's saved passwords (that is
+    // how the server was unlocked before); only the boxes that CHANGE a password are kept empty.
+    if (i.id === 'apw' || i.id === 'upw') return;
     i.setAttribute('autocomplete', 'new-password');
     i.setAttribute('readonly', '');                   // browsers don't fill read-only boxes
     i.addEventListener('focus', () => i.removeAttribute('readonly'), { once: true });
     i.value = '';
   });
   setTimeout(() => document.querySelectorAll('#app input[type=password]').forEach(i => {
-    if (i.id !== 'apw' && document.activeElement !== i && i.hasAttribute('readonly')) i.value = '';
+    if (i.id !== 'apw' && i.id !== 'upw' && document.activeElement !== i && i.hasAttribute('readonly')) i.value = '';
   }), 400);
   document.querySelectorAll('#app .card').forEach(card => {
     const boxes = card.querySelectorAll('input[type=password]');
@@ -3549,14 +3553,15 @@ async function setPw() {
   try { await api('/admin/api/vault/password', { current: $('cur') ? $('cur').value : '', next: a }); $('pmsg').textContent = a ? 'Saved' : 'Removed'; setTimeout(load, 900); }
   catch (e) { $('pmsg').textContent = e.message; }
 }
-async function setSp() {
-  const w = $('pwWhich').value, a = $('spN1').value, b = $('spN2').value;
-  if (a !== b) { $('spmsg').textContent = "The new passwords don't match"; return; }
+async function setSp(w) {
+  const p = w === 'server' ? 'sv' : 'ad';
+  const a = $(p + 'N1').value, b = $(p + 'N2').value, msg = $(p + 'msg');
+  if (a !== b) { msg.textContent = "The new passwords don't match"; return; }
   try {
-    await api('/admin/api/vault/' + w + '-password', { current: $('spCur').value, next: a });
-    $('spmsg').textContent = w === 'server' ? 'Changed. Phones and browsers ask for the new one when they reconnect (browsers that stay signed in keep working).' : 'Changed. Use it the next time you sign in here.';
-    $('spCur').value = $('spN1').value = $('spN2').value = '';
-  } catch (e) { $('spmsg').textContent = e.message; }
+    await api('/admin/api/vault/' + w + '-password', { current: $(p + 'Cur').value, next: a });
+    msg.textContent = w === 'server' ? 'Changed. Phones and browsers ask for the new one when they reconnect (browsers that stay signed in keep working).' : 'Changed. Use it the next time you sign in here.';
+    $(p + 'Cur').value = $(p + 'N1').value = $(p + 'N2').value = '';
+  } catch (e) { msg.textContent = e.message; }
 }
 async function showRk() {
   try { const j = await api('/admin/api/vault/recovery', { password: $('rkpw') ? $('rkpw').value : '' });
@@ -3970,8 +3975,9 @@ const adminServer = http.createServer((req, res) => {
   }
   if (AtRest.locked() && method === 'POST' && url === '/admin/api/vault/unlock') {
     const ip = req.socket.remoteAddress || '';
+    // Wrong tries are slowed down: 5 minutes after 10 wrong ones
     const t = vaultTries.get(ip) || { next: 0, fails: 0 };
-    if (Date.now() < t.next) { adminJson(res, 429, { error: 'Too many tries, wait a moment' }); return; }
+    if (Date.now() < t.next) { adminJson(res, 429, { error: 'Too many tries, wait 5 minutes' }); return; }
     let b = ''; req.on('data', c => { if (b.length < 10000) b += c; });
     req.on('end', () => {
       let j = {}; try { j = JSON.parse(b || '{}'); } catch (_) {}
@@ -3986,6 +3992,8 @@ const adminServer = http.createServer((req, res) => {
         res.writeHead(200, { 'Set-Cookie': `admin_token=${token}; HttpOnly; Path=/; SameSite=Strict`, 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true }));
       } catch (e) {
+        // why it failed (never what was typed): wrong password, Windows layer, or data files
+        console.log('[VAULT] Unlock refused (' + (j.recovery ? 'recovery key' : 'master password') + '): ' + e.message);
         t.fails++; t.next = Date.now() + (t.fails >= 10 ? 5 * 60000 : 1500); vaultTries.set(ip, t);
         setTimeout(() => adminJson(res, 403, { error: e.message }), 1200);
       }
