@@ -49,7 +49,7 @@ class ChatsViewModel : ViewModel() {
             val ids = repo.markAllReadAndGetUnread(conv.contactUsername)
             val me = com.silvershireinn.app.utils.PreferenceManager.username
             if (!conv.isGroupChat && com.silvershireinn.app.utils.PreferenceManager.readReceipts) {
-                ids.forEach { com.silvershireinn.app.network.WebSocketManager.sendReadReceipt(me, conv.contactUsername, it) }
+                ids.forEach { com.silvershireinn.app.network.WebSocketManager.sendReadReceipt(me, conv.contactUsername, it, explicit = true) }
             }
             com.silvershireinn.app.network.WebSocketManager.sendConversationRead(me, conv.contactUsername)
             com.silvershireinn.app.notifications.NotificationHelper.cancelMessageNotifications(SilvershireApp.instance, conv.contactUsername)

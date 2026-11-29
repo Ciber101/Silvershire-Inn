@@ -276,12 +276,15 @@ object WebSocketManager {
         }.toString())
     }
 
-    fun sendReadReceipt(from: String, to: String, messageId: String) {
+    /** [explicit]: the person marked it read themselves (notification, chats list), so it counts
+     *  even while the app isn't on screen (the server holds other reads until the app is in use). */
+    fun sendReadReceipt(from: String, to: String, messageId: String, explicit: Boolean = false) {
         send(JSONObject().apply {
             put("type", "read_receipt")
             put("from", from)
             put("to", to)
             put("messageId", messageId)
+            if (explicit) put("explicit", true)
         })
     }
 

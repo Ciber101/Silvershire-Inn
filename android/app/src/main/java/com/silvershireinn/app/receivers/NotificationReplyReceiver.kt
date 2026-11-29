@@ -119,7 +119,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         val me = PreferenceManager.username
         val unread = repo.markAllReadAndGetUnread(id)
         if (!isGroup && PreferenceManager.readReceipts) {
-            for (mid in unread) WebSocketManager.sendReadReceipt(me, id, mid)
+            for (mid in unread) WebSocketManager.sendReadReceipt(me, id, mid, explicit = true)
         }
         WebSocketManager.sendConversationRead(me, id)
         kotlinx.coroutines.withContext(Dispatchers.Main) {

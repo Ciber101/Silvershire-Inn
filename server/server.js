@@ -134,8 +134,8 @@ const BRANDING_DIR    = path.join(DATA_DIR, 'branding');
 const APP_VERSION     = {
   // Raise versionCode / versionName together with android/app/build.gradle.kts for every update
   // you publish; notes = what people see in the "Silvershire Updates" chat.
-  versionCode: 36,
-  versionName: '1.0.35',
+  versionCode: 37,
+  versionName: '1.0.36',
   notes: '- Borders: dragons curve smoothly around square and diamond pictures, wings stay on the body\n- Web: pictures with borders shrink to fit their space, profile sheet opens at its final size, picture and shape stay in sync with the phone'
 };
 const UPDATES_USER    = 'Silvershire Updates';
@@ -1126,6 +1126,12 @@ function sendToOtherDevices(username, exceptWs, data) {
   for (const sock of (connections.get(username) || [])) {
     if (sock !== exceptWs) send(sock, data);
   }
+}
+
+/** A read receipt to the sender's devices (and remembered for when they open the chat later). */
+function forwardRead(reader, to, messageId) {
+  notePeerReceipt(reader, to, messageId, 'read');
+  sendToUser(to, { type: 'read_receipt', from: reader, messageId });
 }
 
 /** Tells friends the user's state: Active (in use), Online (open in the background) or offline. */
@@ -2780,6 +2786,11 @@ wss.on('connection', (ws, req) => {
         const wasActive = isUserActive(username);
         ws.isActive = msg.active !== false;
         const nowActive = isUserActive(username);
+        // In use again: the reads this device held back are real now
+        if (ws.isActive && ws.heldReads && ws.heldReads.length) {
+          const held = ws.heldReads; ws.heldReads = [];
+          for (const r of held) if (areMutualFriends(username, r.to)) forwardRead(username, r.to, r.messageId);
+        }
         if (wasActive && !nowActive) leftActive(username);                 // Online + last seen after a minute
         else if (!wasActive && nowActive && !backActive(username)) notifyOnlineStatus(username, true);   // Active again
         break;
@@ -3036,9 +3047,19 @@ wss.on('connection', (ws, req) => {
       case 'read_receipt': {
         if (!username) return;
         const to = msg.to;
-        if (!to || !areMutualFriends(username, to)) return;
-        notePeerReceipt(username, to, msg.messageId, 'read');
-        sendToUser(to, { type: 'read_receipt', from: username, messageId: msg.messageId });
+        if (!to || !areMutualFriends(username, to) || !msg.messageId) return;
+        // "Read" means someone looked at it. A device that has told us it is NOT in use (app in
+        // the background, screen off or locked, a browser tab nobody has touched for minutes)
+        // can't have: its reads wait here until that device is used again, and are dropped if
+        // it disconnects first. This also covers older apps / browser tabs still running old
+        // code. Reads the person did on purpose (Mark as read, replying from a notification)
+        // go straight through.
+        if (ws.isActive === false && !msg.explicit) {
+          if (!ws.heldReads) ws.heldReads = [];
+          if (ws.heldReads.length < 500) ws.heldReads.push({ to, messageId: String(msg.messageId).slice(0, 128) });
+          break;
+        }
+        forwardRead(username, to, msg.messageId);
         break;
       }
 
