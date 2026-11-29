@@ -376,6 +376,9 @@ class ProfileFragment : Fragment() {
             PreferenceManager.lockUsePassword = checked
         }
 
+        binding.btnChangeAccountPassword.text = if (PreferenceManager.passwordHash.isBlank()) "Set an account password" else "Change account password"
+        binding.btnChangeAccountPassword.setOnClickListener { showChangeAccountPassword() }
+
         // ── Auto-logout ────────────────────────────────────────────────────
         binding.switchAutoLogout.isChecked = PreferenceManager.autoLogoutEnabled
         updateAutoLogoutButtonVisibility(PreferenceManager.autoLogoutEnabled)
@@ -1450,6 +1453,67 @@ class ProfileFragment : Fragment() {
         // Sparse settings save (parity with web) — full sync also follows via SYNCABLE_KEYS
         WebSocketManager.sendSettings(JSONObject().put("presenceMode", pm))
         context?.toast(OnlineStatusManager.modeLabel(pm))
+    }
+
+    /**
+     * Change the account password: the one the app lock asks for (and the fallback for the PIN /
+     * fingerprint). It belongs to this phone; the web app keeps its own (change it there too).
+     */
+    private fun showChangeAccountPassword() {
+        val ctx = requireContext()
+        val has = PreferenceManager.passwordHash.isNotBlank()
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val hidden = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val shown = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        fun field(h: String) = android.widget.EditText(ctx).apply { inputType = hidden; hint = h }
+        val cur = field("Current account password")
+        val n1 = field("New account password (8 or more)")
+        val n2 = field("New account password again")
+        val fields = listOfNotNull(if (has) cur else null, n1, n2)
+        val show = android.widget.CheckBox(ctx).apply {
+            text = "Show passwords"
+            setOnCheckedChangeListener { _, on -> fields.forEach { f -> f.inputType = if (on) shown else hidden; f.setSelection(f.text.length) } }
+        }
+        val box = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0)
+            fields.forEach { addView(it) }; addView(show)
+        }
+        val d = MaterialAlertDialogBuilder(ctx)
+            .setTitle(if (has) "Change account password" else "Set an account password")
+            .setMessage("The password this app's lock asks for (not the server password). It is for this phone; the web app keeps its own.")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        d.setOnShowListener {
+            d.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val a = n1.text.toString(); val b = n2.text.toString()
+                if (a.length < 8) { n1.error = "At least 8 characters"; return@setOnClickListener }
+                if (a != b) { n2.error = "They don't match"; return@setOnClickListener }
+                val btn = d.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE); btn.isEnabled = false
+                val current = cur.text.toString()
+                Thread {
+                    val ok = !has || try {
+                        com.silvershireinn.app.crypto.CryptoManager.hashPassword(current,
+                            com.silvershireinn.app.crypto.CryptoManager.base64ToSalt(PreferenceManager.passwordSalt)) == PreferenceManager.passwordHash
+                    } catch (_: Exception) { false }
+                    if (ok) {
+                        val salt = com.silvershireinn.app.crypto.CryptoManager.generateSalt()
+                        PreferenceManager.passwordHash = com.silvershireinn.app.crypto.CryptoManager.hashPassword(a, salt)
+                        PreferenceManager.passwordSalt = com.silvershireinn.app.crypto.CryptoManager.saltToBase64(salt)
+                    }
+                    activity?.runOnUiThread {
+                        btn.isEnabled = true
+                        if (!ok) { cur.error = "That isn't the current account password"; return@runOnUiThread }
+                        d.dismiss()
+                        if (_binding != null) binding.btnChangeAccountPassword.text = "Change account password"
+                        context?.toast("Account password saved")
+                    }
+                }.start()
+            }
+        }
+        d.show()
     }
 
     private fun showResetAllDialog() {

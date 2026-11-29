@@ -3769,6 +3769,44 @@ async function hashAccountPassword(password, saltBytes) {
   return b64.enc(bits);
 }
 
+/* Change the account password of this browser (same PBKDF2 hash the sign-in checks). */
+function openAccountPassword() {
+  const has = !!(LS.get('accHash', null) && LS.get('accSalt', null) && LS.get('accUser', null) === state.me);
+  showModal(`<button class="close-x" onclick="closeModal()" aria-label="Close">${ic('close')}</button>
+    <h2>${ic('lock', 'inl')}${has ? 'Change account password' : 'Set an account password'}</h2>
+    <p style="color:var(--text-dim);margin:6px 0 12px">The password this browser asks for when you sign in here. Not the server password. Your phone keeps its own (Profile, Security).</p>
+    ${has ? '<input type="password" id="apCur" class="nl-input" style="font-size:15px;letter-spacing:normal;" placeholder="Current account password" autocomplete="off">' : ''}
+    <input type="password" id="apN1" class="nl-input" placeholder="New account password (8 or more)" autocomplete="new-password" style="font-size:15px;letter-spacing:normal;margin-top:8px">
+    <input type="password" id="apN2" class="nl-input" placeholder="New account password again" autocomplete="new-password" style="font-size:15px;letter-spacing:normal;margin-top:8px">
+    <label style="display:block;margin-top:8px;color:var(--text-dim);cursor:pointer"><input type="checkbox" id="apShow" style="width:auto;margin-right:6px">Show passwords</label>
+    <div id="apErr" style="color:var(--danger);min-height:18px;margin-top:6px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+      <button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="apSave">Save</button>
+    </div>`);
+  const ids = ['apCur', 'apN1', 'apN2'];
+  document.getElementById('apShow').onchange = (e) => ids.forEach(id => { const el = document.getElementById(id); if (el) el.type = e.target.checked ? 'text' : 'password'; });
+  document.getElementById('apSave').onclick = async () => {
+    const err = document.getElementById('apErr');
+    const a = document.getElementById('apN1').value, b = document.getElementById('apN2').value;
+    if (a.length < 8) { err.textContent = 'At least 8 characters'; return; }
+    if (a !== b) { err.textContent = "The new passwords don't match"; return; }
+    const btn = document.getElementById('apSave'); btn.disabled = true;
+    try {
+      if (has) {
+        const cur = document.getElementById('apCur').value;
+        if ((await hashAccountPassword(cur, b64.dec(LS.get('accSalt', '')))) !== LS.get('accHash', '')) {
+          err.textContent = "That isn't the current account password"; btn.disabled = false; return;
+        }
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(32));
+      LS.set('accSalt', b64.enc(salt));
+      LS.set('accHash', await hashAccountPassword(a, salt));
+      LS.set('accUser', state.me);
+      closeModal(); toast('Account password saved');
+    } catch (e) { err.textContent = 'Could not save it'; btn.disabled = false; }
+  };
+}
+
 async function enterInn(autoMode) {
   const user    = document.getElementById('inUser').value.trim();
   const pass    = document.getElementById('inPass').value;
@@ -7136,6 +7174,9 @@ function openProfileModal() {
             <input type="checkbox" ${p.fullTimestamps ? 'checked' : ''} onchange="setPref('fullTimestamps', this.checked)">
             <span class="ss-toggle-text">Full date and time on messages<span class="ss-toggle-sub">Day, date and time on every message</span></span>
           </label>
+          <div class="ss-row"><div class="grow">Account password<div class="ss-hint" style="margin:2px 0 0">The one this browser asks for when you sign in here (not the server password). Each device keeps its own.</div></div>
+            <button class="btn" type="button" onclick="openAccountPassword()">Change</button>
+          </div>
           <div class="ss-row"><div class="grow">Panic phrase<div class="ss-hint" style="margin:2px 0 0">${Panic.isSet() ? 'On for your account (every device)' + (PanicVoice.on() ? '. Listening out loud' : '') : 'Off. A word or phrase that locks your account everywhere'}</div></div>
             <button class="btn" type="button" onclick="openPanicSettings()">${Panic.isSet() ? 'Change' : 'Set up'}</button>
           </div>
