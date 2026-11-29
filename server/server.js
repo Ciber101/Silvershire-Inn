@@ -105,7 +105,28 @@ function loadSecrets() {
   }
 }
 function saveSecrets() { if (secrets) saveJSON(path.join(DATA_DIR, 'secrets.json'), secrets); }
-const checkServerPassword = (p) => !!secrets && pwOk(p, secrets.serverPasswordHash);
+// A space typed before or after the password (phone keyboards add them) doesn't make it wrong
+const checkServerPassword = (p) => !!secrets && (pwOk(p, secrets.serverPasswordHash) ||
+  (typeof p === 'string' && p !== p.trim() && pwOk(p.trim(), secrets.serverPasswordHash)));
+
+/** The real address of whoever is connecting. Through the HTTPS front (Caddy, on this PC)
+ *  every connection came from 127.0.0.1, so one person's wrong passwords counted against
+ *  everyone, and enough of them would have banned ALL secure connections for a day. */
+function clientIp(req) {
+  const remote = (req && req.socket && req.socket.remoteAddress) || '';
+  const loop = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  const xff = req && req.headers && req.headers['x-forwarded-for'];
+  if (loop && xff) {
+    const last = String(xff).split(',').map(s => s.trim()).filter(Boolean).pop();
+    if (last) return last;
+  }
+  return remote;
+}
+/** This PC or the home network (the router shows up for phones on the home Wi-Fi). */
+function isLocalIp(ip) {
+  const s = String(ip || '').replace(/^::ffff:/, '');
+  return s === '127.0.0.1' || s === '::1' || /^10\./.test(s) || /^192\.168\./.test(s) || /^172\.(1[6-9]|2\d|3[01])\./.test(s) || /^f[cd]/i.test(s) || /^fe80/i.test(s);
+}
 const checkAdminPassword  = (p) => !!secrets && pwOk(p, secrets.adminPasswordHash);
 const panicLockUsers = () => (secrets && Array.isArray(secrets.panicUsers)) ? secrets.panicUsers : [];
 const PORT             = 8080;
@@ -134,8 +155,8 @@ const BRANDING_DIR    = path.join(DATA_DIR, 'branding');
 const APP_VERSION     = {
   // Raise versionCode / versionName together with android/app/build.gradle.kts for every update
   // you publish; notes = what people see in the "Silvershire Updates" chat.
-  versionCode: 37,
-  versionName: '1.0.36',
+  versionCode: 38,
+  versionName: '1.0.37',
   notes: '- Borders: dragons curve smoothly around square and diamond pictures, wings stay on the body\n- Web: pictures with borders shrink to fit their space, profile sheet opens at its final size, picture and shape stay in sync with the phone'
 };
 const UPDATES_USER    = 'Silvershire Updates';
@@ -890,6 +911,12 @@ function isBanned(ip) {
 function recordFailedAuth(ip) {
   const count = (failedAuths.get(ip) || 0) + 1;
   failedAuths.set(ip, count);
+  // Never ban this PC or the home network (that would lock out every phone on the Wi-Fi, or
+  // everyone coming in through HTTPS); a wrong password from there is just refused.
+  if (isLocalIp(ip)) {
+    if (count === MAX_FAILED_AUTHS) console.log(`[SECURITY] ${count} wrong server passwords from ${ip} (home network / this PC: not banned)`);
+    return false;
+  }
   if (count >= MAX_FAILED_AUTHS) {
     banned[ip] = { until: Date.now() + BAN_DURATION_MS, attempts: count };
     saveJSON(BANNED_FILE, banned);
@@ -1586,7 +1613,7 @@ async function linkPreview(u) {
 //  HTTP SERVER -------- file upload / download / list
 // ============================================================
 const httpServer = http.createServer((req, res) => {
-  const ip  = req.socket.remoteAddress;
+  const ip  = clientIp(req);
 
   // CORS -------- lets the web client work when opened as a local file (file:// has a
   // "null" origin) or from another host. The Android app never sends an Origin
@@ -2278,7 +2305,7 @@ setInterval(() => {
 }, 30000);
 
 wss.on('connection', (ws, req) => {
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req);
   // Every socket = one device; calls are routed to the exact device that answered.
   ws.deviceId = crypto.randomUUID();
   ws.isAlive = true;
@@ -2329,6 +2356,7 @@ wss.on('connection', (ws, req) => {
         return;
       }
       authenticated = true;
+      failedAuths.delete(ip);            // right in the end: earlier wrong tries are forgiven
       console.log(`[AUTH OK] ${ip}`);
       send(ws, { type: 'auth_ok' });
       return;

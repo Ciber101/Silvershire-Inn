@@ -415,20 +415,36 @@ class MainActivity : AppCompatActivity() {
     private fun askNewServerPassword() {
         if (serverPwDialog?.isShowing == true || isFinishing) return
         val pad = (20 * resources.displayMetrics.density).toInt()
+        val hidden = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val shown = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         val input = android.widget.EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = hidden
             hint = "New server password"
         }
-        val box = android.widget.FrameLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(input) }
+        // See what was typed: a capital letter the keyboard added, or a 9 that should be a q,
+        // made it "wrong" again and again with no way to tell
+        val show = android.widget.CheckBox(this).apply {
+            text = "Show password"
+            setOnCheckedChangeListener { _, on -> val sel = input.selectionEnd; input.inputType = if (on) shown else hidden; input.setSelection(sel.coerceAtMost(input.text.length)) }
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0); addView(input); addView(show)
+        }
+        val again = PreferenceManager.serverPasswordTries > 0
         serverPwDialog = AlertDialog.Builder(this)
-            .setTitle("Server password changed")
-            .setMessage("The server no longer accepts the saved server password. Enter the new one to reconnect.")
+            .setTitle(if (again) "That server password didn't work" else "Server password changed")
+            .setMessage(
+                (if (again) "The server still doesn't accept it. Check it with Show password. " else "The server no longer accepts the saved server password. ") +
+                "Enter the new SERVER password (the one everyone signs in with, not the master or admin password).")
             .setView(box)
             .setCancelable(false)
             .setPositiveButton("Connect") { _, _ ->
                 val pw = input.text?.toString()?.trim().orEmpty()
                 if (pw.isEmpty()) { window.decorView.post { askNewServerPassword() }; return@setPositiveButton }
                 PreferenceManager.serverPassword = pw
+                PreferenceManager.serverPasswordTries = PreferenceManager.serverPasswordTries + 1
                 PreferenceManager.serverPasswordRejected = false
                 startService(Intent(this, WebSocketService::class.java))
             }

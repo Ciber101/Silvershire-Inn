@@ -433,6 +433,7 @@ class WebSocketService : Service() {
                 }
             }
             "login_ok" -> {
+                PreferenceManager.serverPasswordTries = 0          // the server password works
                 // Invite link: the server's public download page (null while it doesn't know one)
                 PreferenceManager.shareUrl = if (json.isNull("shareUrl")) "" else json.optString("shareUrl", "")
                 // Per-device token for uploads / downloads (replaces the shared password there).

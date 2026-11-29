@@ -28,6 +28,11 @@ object PreferenceManager {
         get() = prefs(com.silvershireinn.app.SilvershireApp.instance).getBoolean("server_pw_rejected", false)
         set(v) { prefs(com.silvershireinn.app.SilvershireApp.instance).edit().putBoolean("server_pw_rejected", v).apply() }
 
+    /** Server passwords entered since the last one that worked (the prompt says "didn't work" after one). */
+    var serverPasswordTries: Int
+        get() = prefs(com.silvershireinn.app.SilvershireApp.instance).getInt("server_pw_tries", 0)
+        set(v) { prefs(com.silvershireinn.app.SilvershireApp.instance).edit().putInt("server_pw_tries", v).apply() }
+
     var isSetupComplete: Boolean
         get() = prefs(com.silvershireinn.app.SilvershireApp.instance).getBoolean("setup_complete", false)
         set(v) { prefs(com.silvershireinn.app.SilvershireApp.instance).edit().putBoolean("setup_complete", v).apply() }
