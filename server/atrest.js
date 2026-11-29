@@ -175,6 +175,16 @@ module.exports = function createAtRest(DATA_DIR) {
 
     lock() { DK = null; },
 
+    /** Is [pw] the master password? (Checks only; nothing changes.) */
+    checkPassword(pw) {
+      try {
+        const r = readRing(); if (!r || !r.hasPassword || !pw) return false;
+        const j = JSON.parse(unwrapOuter(r).toString('utf8'));
+        ungcm(kek(String(pw), Buffer.from(j.salt, 'base64')), Buffer.from(j.w, 'base64'));
+        return true;
+      } catch (_) { return false; }
+    },
+
     /** Set, change ('' removes) the master password. The current one is needed if one is set. */
     setPassword(current, next) {
       if (!DK) throw new Error('Unlock first');

@@ -3490,7 +3490,7 @@ async function load() {
   }
   const lockedBox = s.locked ? '<div class="card"><h1 class="bad">Locked</h1><p>Nothing on this PC can be read and nobody can use the server until it is unlocked.</p>' +
       (s.error ? '<p class="bad">' + esc(s.error) + '</p>' : '') +
-      '<input type="password" id="upw" placeholder="Master password" onkeydown="if(event.key===\\'Enter\\')unlock()"><button onclick="unlock()">Unlock</button>' +
+      '<input type="password" id="upw" placeholder="Master password" autocomplete="off" onkeydown="if(event.key===\\'Enter\\')unlock()"><button onclick="unlock()">Unlock</button>' +
       '<p class="hint" style="margin-top:14px">Moved to another PC or Windows account? Paste the recovery key instead:</p><input id="rk" placeholder="Recovery key"><button onclick="recover()">Use recovery key</button><p id="umsg" class="bad"></p></div>' : '';
   const openBox = s.locked ? '' :
     '<div class="card"><h1 class="ok">Unlocked</h1><p>Everything the server keeps on this PC is encrypted. ' +
@@ -3499,17 +3499,45 @@ async function load() {
     (s.migrating ? '<p class="hint">Encrypting existing files: ' + esc(s.migrating) + '</p>' : '') +
     (s.hasPassword ? '<button class="danger" onclick="lockNow()">Lock now</button>' : '') + '</div>' +
     '<div class="card"><h2>Master password</h2><p>' + (s.hasPassword ? 'Change it, or leave the new one empty to remove it.' : 'Optional. With one set, the server stays locked after every start until it is entered here (or in the server window), and you can lock it any time.') + '</p>' +
-    (s.hasPassword ? '<input type="password" id="cur" placeholder="Current master password">' : '') +
+    (s.hasPassword ? '<input type="password" id="cur" placeholder="Current master password (the one you unlock with)">' : '') +
     '<input type="password" id="np1" placeholder="New master password (a long phrase is best)"><input type="password" id="np2" placeholder="New master password again"><button onclick="setPw()">Save</button><p id="pmsg"></p></div>' +
-    '<div class="card"><h2>Server and admin passwords</h2><p>Kept encrypted in the vault, so nobody can change them by editing a file. The current password is needed.</p>' +
+    '<div class="card"><h2>Server and admin passwords</h2><p>Kept encrypted in the vault, so nobody can change them by editing a file. These are NOT the master password: the server password is the one phones and browsers sign in with, the admin password opens this panel. To change one, enter its current password, or your master password if you forgot it.</p>' +
     '<select id="pwWhich" style="width:100%;background:#0d0d14;color:#ddd;border:1px solid #333;border-radius:8px;padding:10px;margin-bottom:10px"><option value="server">Server password (phones and browsers)</option><option value="admin">Admin password (this panel)</option></select>' +
-    '<input type="password" id="spCur" placeholder="Current password"><input type="password" id="spN1" placeholder="New password"><input type="password" id="spN2" placeholder="New password again">' +
+    '<input type="password" id="spCur" placeholder="Current password of the one picked above, or your master password"><input type="password" id="spN1" placeholder="New password"><input type="password" id="spN2" placeholder="New password again">' +
     '<button onclick="setSp()">Change</button><p id="spmsg" class="hint"></p></div>' +
     '<div class="card"><h2>Recovery key</h2><p>The only way back in if Windows is reinstalled, this PC dies, or the keyring file is lost. Write it down and keep it somewhere safe, away from this PC. Anyone with it (and the files) can read everything.</p>' +
     (s.hasPassword ? '<input type="password" id="rkpw" placeholder="Master password">' : '') + '<button onclick="showRk()">Show recovery key</button><div id="rkout"></div></div>' +
     '<div class="card"><h2>Panic phrase locks the server</h2><p>' + (s.hasPassword ? 'When one of these accounts uses its panic phrase, the whole server locks too (master password to open).' : 'Needs a master password first (without one the server would just unlock itself again).') + '</p>' +
     '<input id="pu" placeholder="Usernames (not phrases), separated by commas" value="' + esc((s.panicUsers || []).join(', ')) + '"><button onclick="savePu()">Save</button><p id="pumsg"></p></div>';
   $('app').innerHTML = '<div class="card" style="background:none;border:none;padding:0 0 4px"><a href="/admin">&larr; Admin panel</a></div>' + lockedBox + openBox;
+  tidyInputs();
+}
+/* The browser's password manager used to fill a saved password (usually the admin one) into the
+   first box on this page, "Current master password", without it being noticed: whatever was then
+   typed went after it, and the master password was "wrong" every time. The boxes here are never
+   filled in by the browser, each card can show what is typed, and the labels say which password
+   each box wants. */
+function tidyInputs() {
+  document.querySelectorAll('#app input[type=password]').forEach(i => {
+    if (i.id === 'apw') return;                       // the admin sign-in may be filled in
+    i.setAttribute('autocomplete', 'new-password');
+    i.setAttribute('readonly', '');                   // browsers don't fill read-only boxes
+    i.addEventListener('focus', () => i.removeAttribute('readonly'), { once: true });
+    i.value = '';
+  });
+  setTimeout(() => document.querySelectorAll('#app input[type=password]').forEach(i => {
+    if (i.id !== 'apw' && document.activeElement !== i && i.hasAttribute('readonly')) i.value = '';
+  }), 400);
+  document.querySelectorAll('#app .card').forEach(card => {
+    const boxes = card.querySelectorAll('input[type=password]');
+    if (!boxes.length || card.querySelector('.showpw') || card.querySelector('#apw')) return;
+    const l = document.createElement('label');
+    l.className = 'showpw';
+    l.style.cssText = 'display:block;color:#999;margin:-4px 0 10px;cursor:pointer';
+    l.innerHTML = '<input type="checkbox" style="width:auto;margin:0 6px 0 0;vertical-align:middle"> Show what I typed';
+    l.querySelector('input').onchange = (e) => boxes.forEach(b => { b.type = e.target.checked ? 'text' : 'password'; });
+    boxes[boxes.length - 1].after(l);
+  });
 }
 async function unlock() { try { await api('/admin/api/vault/unlock', { password: $('upw').value }); load(); } catch (e) { $('umsg').textContent = e.message; } }
 async function recover() { try { await api('/admin/api/vault/unlock', { recovery: $('rk').value }); alert('Unlocked. Set a master password again if you had one.'); load(); } catch (e) { $('umsg').textContent = e.message; } }
@@ -3951,7 +3979,12 @@ const adminServer = http.createServer((req, res) => {
         if (j.recovery) AtRest.unlockWithRecovery(j.recovery); else AtRest.unlockWithPassword(j.password || '');
         vaultTries.delete(ip);
         onVaultUnlocked('vault page');
-        adminJson(res, 200, { ok: true });
+        // The master password (or recovery key) is the strongest proof there is: no separate
+        // admin sign-in is asked for right after it (that second password box confused people).
+        const token = crypto.randomBytes(24).toString('hex');
+        adminSessions.add(token);
+        res.writeHead(200, { 'Set-Cookie': `admin_token=${token}; HttpOnly; Path=/; SameSite=Strict`, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
       } catch (e) {
         t.fails++; t.next = Date.now() + (t.fails >= 10 ? 5 * 60000 : 1500); vaultTries.set(ip, t);
         setTimeout(() => adminJson(res, 403, { error: e.message }), 1200);
@@ -3977,7 +4010,9 @@ const adminServer = http.createServer((req, res) => {
         const fail = (m) => setTimeout(() => adminJson(res, 403, { error: m }), 1000);
         if (!secrets) { adminJson(res, 423, { error: 'Unlock first' }); return; }
         const cur = String(j.current || ''), next = String(j.next || '');
-        if (!(isServer ? checkServerPassword(cur) : checkAdminPassword(cur))) return fail('Current password is wrong');
+        // The current one, or the master password (so a forgotten admin / server password can be reset)
+        if (!(isServer ? checkServerPassword(cur) : checkAdminPassword(cur)) && !AtRest.checkPassword(cur))
+          return fail(isServer ? 'That is not the current server password (or the master password)' : 'That is not the current admin password (or the master password)');
         if (next.length < 6) return fail('At least 6 characters');
         if (isServer ? checkAdminPassword(next) : checkServerPassword(next)) return fail('The admin password must be different from the server password');
         secrets[isServer ? 'serverPasswordHash' : 'adminPasswordHash'] = pwHash(next);
