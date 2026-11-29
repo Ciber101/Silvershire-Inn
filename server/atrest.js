@@ -183,7 +183,7 @@ module.exports = function createAtRest(DATA_DIR) {
         const inner = unwrapOuter(r);
         const j = JSON.parse(inner.toString('utf8'));
         try { ungcm(kek(current, Buffer.from(j.salt, 'base64')), Buffer.from(j.w, 'base64')); }
-        catch (_) { throw new Error('Current master password is wrong'); }
+        catch (_) { throw new Error("That isn't the current master password (the one you unlock with)"); }
       }
       saveRing(DK, next || null, r);
     },
