@@ -2011,6 +2011,10 @@ class ChatHeadService : Service() {
 
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    // The microphone only hears anything while one of the app's screens is in
+                    // front: open the invisible one now so it's ready when recording starts.
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED) MicHostActivity.start(this)
                     val r = Runnable {
                         pendingVoiceContactId = contactId
                         pendingVoiceGroup = group
@@ -2030,6 +2034,7 @@ class ChatHeadService : Service() {
                     if (r != null) {
                         recordingHandler.removeCallbacks(r)
                         if (!isRecording) {
+                            MicHostActivity.stop()            // a tap, not a recording
                             hideOverlayTemporarily(alsoBubble = true)
                             launchPickerActivity(
                                 ChatHeadPickerActivity.ACTION_STT,
@@ -2813,6 +2818,7 @@ class ChatHeadService : Service() {
             mediaRecorder?.release()
             mediaRecorder = null
             recordingFile = null
+            MicHostActivity.stop()
             showOverlaySnackbar("Microphone is busy or unavailable")
         }
     }
@@ -2826,6 +2832,7 @@ class ChatHeadService : Service() {
         if (!isRecording) return
         val elapsed = System.currentTimeMillis() - recordingStartTime
         val recordedOk = com.silvershireinn.app.utils.VoiceRecorder.stop(mediaRecorder)
+        MicHostActivity.stop()
         mediaRecorder = null
         isRecording   = false
         recordingLocked = false
@@ -2882,6 +2889,7 @@ class ChatHeadService : Service() {
         recordingLockRunnable?.let { recordingHandler.removeCallbacks(it) }
         recordingLockRunnable = null
         val recordedOk = com.silvershireinn.app.utils.VoiceRecorder.stop(mediaRecorder)
+        MicHostActivity.stop()
         mediaRecorder = null
         isRecording = false
         if (!recordedOk || System.currentTimeMillis() - recordingStartTime < 600L) {
@@ -3032,6 +3040,7 @@ class ChatHeadService : Service() {
 
     private fun cancelRecording() {
         stopPendingVoicePlayback()
+        MicHostActivity.stop()
         recordingStartRunnable?.let { recordingHandler.removeCallbacks(it) }
         recordingStartRunnable = null
         recordingLockRunnable?.let { recordingHandler.removeCallbacks(it) }
@@ -3043,6 +3052,7 @@ class ChatHeadService : Service() {
         if (isRecording) {
             com.silvershireinn.app.utils.VoiceRecorder.stop(mediaRecorder)
             mediaRecorder = null
+            MicHostActivity.stop()
             isRecording   = false
         }
         recordingFile?.delete()

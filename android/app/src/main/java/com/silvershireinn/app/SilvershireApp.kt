@@ -133,7 +133,7 @@ class SilvershireApp : Application(), coil.ImageLoaderFactory {
      */
     private object VisibilityTracker : ActivityLifecycleCallbacks {
         private fun counts(a: Activity) =
-            a !is com.silvershireinn.app.ui.chathead.ChatHeadPickerActivity
+            a !is com.silvershireinn.app.ui.chathead.ChatHeadPickerActivity && a !is com.silvershireinn.app.ui.chathead.MicHostActivity
 
         override fun onActivityStarted(a: Activity) {
             if (!counts(a)) return

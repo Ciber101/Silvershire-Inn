@@ -282,6 +282,15 @@
             android:exported="false"
             android:stopWithTask="true" />
 
+        <!-- Invisible: keeps the microphone working while the floating chat records -->
+        <activity
+            android:name=".ui.chathead.MicHostActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Profile sheet opened from the floating chat -->
         <activity
             android:name=".ui.contacts.ProfileSheetActivity"
