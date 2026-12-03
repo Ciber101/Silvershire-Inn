@@ -522,6 +522,7 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
     // ── Input bar ───────────────────────────────────────────────────────────────────────
 
     private fun setupInputBar(contactName: String) {
+        com.silvershireinn.app.utils.Emoticons.attach(binding.etMessage)      // :) -> emoji while typing
         binding.etMessage.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -701,7 +702,7 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
     }
 
     private fun sendMessage() {
-        val text = binding.etMessage.text.toString().trim()
+        val text = com.silvershireinn.app.utils.Emoticons.convertTail(binding.etMessage.text.toString().trim())
         val hadDraft = hasAttachmentDraft()
         if (text.isBlank() && !hadDraft) return
 

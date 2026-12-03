@@ -489,6 +489,10 @@ class ProfileFragment : Fragment() {
         binding.switchJumpToBottom.setOnCheckedChangeListener { _, checked ->
             PreferenceManager.jumpToBottomOnSend = checked
         }
+        binding.switchEmoticons.isChecked = PreferenceManager.emoticonsToEmoji
+        binding.switchEmoticons.setOnCheckedChangeListener { _, checked ->
+            PreferenceManager.emoticonsToEmoji = checked
+        }
 
         // ── Chat heads + opacity slider ────────────────────────────────────
         binding.seekbarChatHeadAlpha.progress  = PreferenceManager.chatHeadAlpha

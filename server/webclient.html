@@ -5494,11 +5494,12 @@ function handleIncomingFiles(files) {
    ═══════════════════════════════════════════════════════════════ */
 async function sendCurrentMessage() {
   const ta = document.getElementById('inMsg');
-  let text = ta.value.trim();
+  const typedRaw = ta.value.trim();
+  let text = Emoticons.convertTail(typedRaw);        // "ok :D" at the very end
   const c = state.current;
   const drafts = fileDrafts.slice();
   if ((!text && !drafts.length) || !c) return;
-  if (text && await Panic.matches(text)) { ta.value = ''; Panic.lockNow(); return; }   // never sent
+  if (text && (await Panic.matches(typedRaw) || await Panic.matches(text))) { ta.value = ''; Panic.lockNow(); return; }   // never sent
   ta.value = ''; ta.style.height = 'auto';
   if (drafts.length) {
     clearFileDrafts();
@@ -5856,13 +5857,73 @@ function updateTitle() {
 }
 setInterval(updateTitle, 3000);
 
+/* Typed faces become emoji while typing (same list and rules as the phone app):
+   only at the start or after a space; faces ending in a symbol change at once, ones ending in a
+   letter (:D xD) at the next space or on send; Backspace right after puts the face back. */
+const Emoticons = {
+  MAP: [['>:(', '\u{1F620}'], [":'(", '\u{1F622}'], [":')", '\u{1F972}'],
+    [':-)', '\u{1F642}'], [':-(', '\u{1F641}'], [':-D', '\u{1F604}'], [';-)', '\u{1F609}'],
+    [':-P', '\u{1F61B}'], [':-p', '\u{1F61B}'], [':-/', '\u{1F615}'], [':-|', '\u{1F610}'],
+    [':-O', '\u{1F62E}'], [':-o', '\u{1F62E}'], [':-*', '\u{1F618}'], ['B-)', '\u{1F60E}'],
+    ['</3', '\u{1F494}'], ['^_^', '\u{1F60A}'], ['-_-', '\u{1F611}'], ['o_O', '\u{1F633}'], ['O_o', '\u{1F633}'],
+    [':)', '\u{1F642}'], [':(', '\u{1F641}'], [':D', '\u{1F604}'], [';)', '\u{1F609}'],
+    [':P', '\u{1F61B}'], [':p', '\u{1F61B}'], [';P', '\u{1F61C}'], [';p', '\u{1F61C}'],
+    [':/', '\u{1F615}'], [':\\', '\u{1F615}'], [':|', '\u{1F610}'],
+    [':O', '\u{1F62E}'], [':o', '\u{1F62E}'], [':*', '\u{1F618}'],
+    ['xD', '\u{1F606}'], ['XD', '\u{1F606}'], ['<3', '\u2764\uFE0F']],
+  undo: null, keepAt: -1,
+  on() { return !state.prefs || state.prefs.autoEmoji !== false; },
+  wordy(t) { return /[A-Za-z0-9]$/.test(t); },
+  match(s, end, wantWordy) {
+    for (const [t, e] of this.MAP) {
+      if (this.wordy(t) !== wantWordy) continue;
+      const st = end - t.length;
+      if (st < 0 || s.slice(st, end) !== t) continue;
+      if (st > 0 && !/\s/.test(s[st - 1])) continue;
+      return [st, t, e];
+    }
+    return null;
+  },
+  convertTail(text) {
+    if (!this.on()) return text;
+    const m = this.match(text, text.length, true);
+    return m ? text.slice(0, m[0]) + m[2] : text;
+  },
+  onInput(ta, ev) {
+    if (!this.on()) return;
+    if (!ta.value) { this.undo = null; this.keepAt = -1; return; }
+    const pos = ta.selectionStart;
+    if (ev.inputType === 'deleteContentBackward' && this.undo) {
+      const u = this.undo; this.undo = null;
+      if (pos === u.at && ta.value.slice(u.at, u.at + u.emoji.length) !== u.emoji) {
+        ta.value = ta.value.slice(0, u.at) + u.face + ta.value.slice(u.at);
+        ta.selectionStart = ta.selectionEnd = u.at + u.face.length;
+        this.keepAt = u.at;
+      }
+      return;
+    }
+    this.undo = null;
+    if (ev.inputType !== 'insertText' || !ev.data || ev.data.length !== 1) return;
+    const s = ta.value, ws = /\s/.test(ev.data);
+    const m = ws ? this.match(s, pos - 1, true) : this.match(s, pos, false);
+    const blocked = m && m[0] === this.keepAt;
+    if (ws) this.keepAt = -1;
+    if (!m || blocked) return;
+    const [st, face, emoji] = m;
+    ta.value = s.slice(0, st) + emoji + s.slice(st + face.length);
+    ta.selectionStart = ta.selectionEnd = pos - face.length + emoji.length;
+    this.undo = { at: st, emoji, face };
+  }
+};
+
 /* ── Wire up input events ── */
 const inMsg = document.getElementById('inMsg');
 inMsg.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCurrentMessage(); }
 });
-inMsg.addEventListener('input', () => {
+inMsg.addEventListener('input', (e) => {
   Panic.checkInput(inMsg);
+  try { Emoticons.onInput(inMsg, e); } catch (_) {}
   onTypingInput();
   inMsg.style.height = 'auto';
   inMsg.style.height = Math.min(inMsg.scrollHeight, 130) + 'px';
@@ -7381,6 +7442,10 @@ function openProfileModal() {
           <label class="ss-toggle">
             <input type="checkbox" id="pfJump" ${p.jumpOnSend ? 'checked' : ''} onchange="setPref('jumpOnSend', this.checked)">
             <span class="ss-toggle-text">Jump to bottom when I send a message</span>
+          </label>
+          <label class="ss-toggle">
+            <input type="checkbox" ${p.autoEmoji !== false ? 'checked' : ''} onchange="setPref('autoEmoji', this.checked)">
+            <span class="ss-toggle-text">Turn :) into emoji while typing</span>
           </label>
           <label class="ss-toggle">
             <input type="checkbox" ${p.readReceipts !== false ? 'checked' : ''} onchange="setPref('readReceipts', this.checked)">

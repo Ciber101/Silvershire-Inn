@@ -1910,7 +1910,7 @@ class ChatHeadService : Service() {
         }
 
         fun doSend() {
-            val rawText = inputField.text.toString().trim()
+            val rawText = com.silvershireinn.app.utils.Emoticons.convertTail(inputField.text.toString().trim())
             val hadDraft = hasOverlayDraft()
             if (rawText.isBlank() && !hadDraft) return
             if (hadDraft) {
@@ -2064,6 +2064,7 @@ class ChatHeadService : Service() {
             }
         }
 
+        com.silvershireinn.app.utils.Emoticons.attach(inputField)      // :) -> emoji while typing
         // Tapping the typing box: the keyboard comes back in place of the emoji panel
         inputField.setOnTouchListener { _, ev ->
             if (ev.action == MotionEvent.ACTION_DOWN) view.findViewById<View?>(R.id.overlayEmojiGrid)?.let { if (it.visibility == View.VISIBLE) it.visibility = View.GONE }

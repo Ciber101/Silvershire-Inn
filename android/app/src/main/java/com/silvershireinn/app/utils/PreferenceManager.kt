@@ -157,6 +157,11 @@ object PreferenceManager {
         get() = prefs(com.silvershireinn.app.SilvershireApp.instance).getBoolean("show_my_avatar", false)
         set(v) { prefs(com.silvershireinn.app.SilvershireApp.instance).edit().putBoolean("show_my_avatar", v).apply() }
 
+    /** Typed faces like :) and <3 become emoji while typing (on unless turned off). */
+    var emoticonsToEmoji: Boolean
+        get() = try { prefs(com.silvershireinn.app.SilvershireApp.instance).getBoolean("emoticons_to_emoji", true) } catch (_: Throwable) { true }
+        set(v) { prefs(com.silvershireinn.app.SilvershireApp.instance).edit().putBoolean("emoticons_to_emoji", v).apply() }
+
     /** Notes lock: "none", "pin", "password" or "biometric" (biometric keeps a backup PIN). */
     var notesLockType: String
         get() = prefs(com.silvershireinn.app.SilvershireApp.instance).getString("notes_lock_type", "none") ?: "none"

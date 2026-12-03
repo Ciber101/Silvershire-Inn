@@ -968,6 +968,21 @@
                         app:thumbTint="@color/color_gold" app:trackTint="@color/color_gold_dark" />
                 </LinearLayout>
 
+                <!-- Typed faces become emoji -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+                    android:id="@+id/rowEmoticons"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:paddingVertical="6dp">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="Turn :) into emoji" android:textColor="@color/color_text_primary" android:textSize="15sp" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="Typed faces like :) :/ &lt;3 become emoji. Backspace right after keeps what you typed" android:textColor="@color/color_text_secondary" android:textSize="12sp" />
+                    </LinearLayout>
+                    <com.google.android.material.switchmaterial.SwitchMaterial android:id="@+id/switchEmoticons"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        app:thumbTint="@color/color_gold" app:trackTint="@color/color_gold_dark" />
+                </LinearLayout>
+
                 <View android:layout_width="match_parent" android:layout_height="0.5dp"
                     android:layout_marginVertical="12dp" android:background="@color/color_divider" />
 
