@@ -257,6 +257,8 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
         // instead of letting Android fall back to the home screen (no back stack).
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // Emoji panel open: close it first
+                if (binding.emojiPanelHost.visibility == View.VISIBLE) { hideEmojiPanel(keyboard = false); return }
                 // If search bar is open, close it instead of leaving the chat
                 if (binding.searchBar.visibility == View.VISIBLE) {
                     closeSearch()
@@ -344,8 +346,9 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
             onCallBack      = { remoteUser -> placeCallTo(remoteUser) },
             onReplyJump     = { msg -> jumpToReplyOriginal(msg) },
             onApkDownload  = { _ -> com.silvershireinn.app.utils.AppUpdateHelper.openDownload(this) },
+            onReactionTap  = { msg -> showReactionsDialog(msg) },
             onAvatarTap    = { user ->
-                if (user.isNotBlank() && user != viewModel.currentUser) {
+                if (user.isNotBlank()) {      // your own picture too: your profile
                     com.silvershireinn.app.ui.contacts.ContactProfileBottomSheet
                         .newInstance(user).show(supportFragmentManager, "contact_profile")
                 }
@@ -633,12 +636,12 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
 
         binding.btnEmoji.setOnClickListener {
             HapticUtil.vibrate(this)
-            EmojiPickerBottomSheet { emoji ->
-                val et    = binding.etMessage
-                val start = et.selectionStart.coerceAtLeast(0)
-                val end   = et.selectionEnd.coerceAtLeast(start)
-                et.text?.replace(start, end, emoji, 0, emoji.length)
-            }.show(supportFragmentManager, "emoji_picker")
+            if (binding.emojiPanelHost.visibility == View.VISIBLE) hideEmojiPanel(keyboard = true) else showEmojiPanel()
+        }
+        // Tapping the typing box brings the keyboard back in place of the emoji panel
+        binding.etMessage.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_DOWN && binding.emojiPanelHost.visibility == View.VISIBLE) hideEmojiPanel(keyboard = false)
+            false
         }
 
         binding.btnClearDraft.setOnClickListener {
@@ -1376,8 +1379,15 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
 
         options += "Export chat"
 
-        MaterialAlertDialogBuilder(this)
+        // Reactions along the top: tap one and it sticks to the message
+        var menuDialog: androidx.appcompat.app.AlertDialog? = null
+        val reactRow = if (canReact(msg)) Reactions.quickRow(this, Reactions.mine(msg),
+            onPick = { e -> menuDialog?.dismiss(); react(msg, e) },
+            onMore = { menuDialog?.dismiss(); Reactions.showFullPicker(this, false) { e -> react(msg, e) } }) else null
+
+        menuDialog = MaterialAlertDialogBuilder(this)
             .setTitle(null)
+            .apply { if (reactRow != null) setCustomTitle(reactRow) }
             .setItems(options.toTypedArray()) { _, which ->
                 when (val opt = options[which]) {
                     "Reply"      -> startReply(msg)
@@ -1404,6 +1414,27 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
                     "Export chat" -> exportChat()
                 }
             }
+            .show()
+    }
+
+    private fun canReact(msg: Message): Boolean =
+        !msg.isDeleted && !msg.isUploading && msg.attachmentMime != "silvershire/call" && contactName != "Silvershire Updates"
+
+    private fun react(msg: Message, emoji: String?) {
+        Reactions.send(msg, emoji) { err -> runOnUiThread { toast(err) } }
+    }
+
+    /** Tapped the reactions under a bubble: who reacted, and change or take back yours. */
+    private fun showReactionsDialog(msg: Message) {
+        var dlg: androidx.appcompat.app.AlertDialog? = null
+        val row = if (canReact(msg)) Reactions.quickRow(this, Reactions.mine(msg),
+            onPick = { e -> dlg?.dismiss(); react(msg, e) },
+            onMore = { dlg?.dismiss(); Reactions.showFullPicker(this, false) { e -> react(msg, e) } }) else null
+        dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Reactions")
+            .setMessage(Reactions.whoText(msg))
+            .apply { if (row != null) setView(row) }
+            .setPositiveButton("Close", null)
             .show()
     }
 
@@ -1579,6 +1610,7 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
                             com.silvershireinn.app.network.OnlineStatusManager.statusFlow.collect {
                                 val label = com.silvershireinn.app.network.OnlineStatusManager
                                     .statusLabel(contactName)
+                                refreshToolbarDot()
                                 if (isNotesChat()) setChatSubtitle("Only you can see this")
                                 else {
                                     setChatSubtitle(label)
@@ -1763,9 +1795,11 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
         val picFile = if (isNotesChat()) com.silvershireinn.app.utils.ProfileMediaHelper.findOwnProfilePic(this)
                       else com.silvershireinn.app.utils.ProfileMediaHelper.contactPic(this, contactName)
         if (picFile != null && picFile.exists()) {
+            binding.toolbarAvatarSlot.visibility = View.VISIBLE
             binding.toolbarAvatarCard.visibility = View.VISIBLE
             com.silvershireinn.app.utils.AvatarShapeHelper.applyClip(binding.toolbarAvatarCard, com.silvershireinn.app.utils.AvatarShapeHelper.forUser(contactName))
-            val frameRoom = com.silvershireinn.app.utils.ProfileFrames.applyFloating(binding.toolbarAvatarCard, contactName)
+            refreshToolbarDot()
+            val frameRoom = com.silvershireinn.app.utils.ProfileFrames.applyFloating(binding.toolbarAvatarCard, contactName, dot = binding.toolbarStatusDot)
             if (com.silvershireinn.app.utils.ProfileMediaHelper.isVideoPath(picFile.absolutePath)) {
                 val frame = com.silvershireinn.app.utils.ProfileMediaHelper.videoFrameBitmap(picFile.absolutePath)
                 if (frame != null) binding.ivToolbarAvatar.setImageBitmap(frame)
@@ -1778,11 +1812,52 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
             @Suppress("UNUSED_VARIABLE") val unused = frameRoom
         } else {
             binding.toolbarAvatarCard.visibility = View.GONE
+            binding.toolbarAvatarSlot.visibility = View.GONE
         }
         // Always wire the tap - even without a pic the card might become visible later
         binding.toolbarAvatarCard.setOnClickListener {
             if (!isNotesChat()) showContactProfile()
         }
+    }
+
+    // ── Emoji panel (in place of the keyboard, the chat stays above it) ──────
+    private var emojiPanel: EmojiPanel? = null
+
+    private fun showEmojiPanel() {
+        val et = binding.etMessage
+        val p = emojiPanel ?: EmojiPanel(this).also { panel ->
+            panel.onPick = { e -> EmojiRecents.insert(et, e) }
+            panel.onBackspace = { EmojiRecents.backspace(et) }
+            panel.onBack = { hideEmojiPanel(keyboard = false) }
+            binding.emojiPanelHost.addView(panel, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            emojiPanel = panel
+        }
+        if (binding.emojiPanelHost.visibility != View.VISIBLE) p.reload()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.hideSoftInputFromWindow(et.windowToken, 0)
+        binding.emojiPanelHost.visibility = View.VISIBLE
+        val atBottom = com.silvershireinn.app.ui.chat.SwipeToReply.atVeryBottom(binding.rvMessages)
+        if (atBottom) binding.rvMessages.post { binding.rvMessages.scrollToPosition((binding.rvMessages.adapter?.itemCount ?: 1) - 1) }
+    }
+
+    private fun hideEmojiPanel(keyboard: Boolean) {
+        binding.emojiPanelHost.visibility = View.GONE
+        if (keyboard) {
+            val et = binding.etMessage
+            et.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    /** Status dot on the header picture (Active / Online / ...), same as the floating chat. */
+    private fun refreshToolbarDot() {
+        val osm = com.silvershireinn.app.network.OnlineStatusManager
+        val person = viewModel.groupId == null && !isNotesChat() && contactName != "Silvershire Updates"
+        val on = person && osm.isOnline(contactName)
+        binding.toolbarStatusDot.setCardBackgroundColor(osm.statusColor(contactName))
+        binding.toolbarStatusDot.visibility = if (on) View.VISIBLE else View.GONE
+        com.silvershireinn.app.utils.ProfileFrames.refresh(binding.toolbarAvatarCard)
     }
 
     private fun showContactProfile() {

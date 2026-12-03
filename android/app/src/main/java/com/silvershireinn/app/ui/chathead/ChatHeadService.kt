@@ -106,6 +106,13 @@ class ChatHeadService : Service() {
         const val EXTRA_PICKER_TEXT             = "picker_text"
         const val EXTRA_MANUAL                  = "manual"
         const val ACTION_RESTORE_AFTER_VIEWER   = "com.silvershireinn.RESTORE_AFTER_VIEWER"
+        const val ACTION_LEAVE_FOR_APP          = "com.silvershireinn.LEAVE_FOR_APP"
+
+        /** A sheet opened from the floating chat went on into the app: the window stays closed, its head comes back. */
+        fun leaveForApp(context: Context) {
+            if (instance == null) return
+            safeStart(context, Intent(context, ChatHeadService::class.java).apply { action = ACTION_LEAVE_FOR_APP })
+        }
 
         /** An app update finished downloading: close the floating chat so Android's installer shows. */
         fun closeForInstaller(context: Context) {
@@ -401,6 +408,11 @@ class ChatHeadService : Service() {
             }
             ACTION_PICKER_RESULT -> {
                 handlePickerResult(intent)
+            }
+            ACTION_LEAVE_FOR_APP -> {
+                overlayHiddenForPicker = false          // only the head comes back
+                restoreOverlayIfNeeded()
+                if (overlayView != null) hideOverlay()
             }
             ACTION_RESTORE_AFTER_VIEWER -> {
                 restoreOverlayIfNeeded()
@@ -1553,6 +1565,7 @@ class ChatHeadService : Service() {
                 } else showInOverlayMedia(fileId, msg.attachmentName ?: "file", mime, url)
             },
             onLongPress = { msg -> showOverlayContextMenu(msg, contactId, group, displayName, themedCtx, view) },
+            onReactionTap = { msg -> showOverlayReactions(msg, themedCtx, contactId) },
             onReplyJump = { msg -> overlayJumpToReply(msg, recycler) },
             onApkDownload = { _ -> com.silvershireinn.app.utils.AppUpdateHelper.openDownload(applicationContext) },
             // Link taps: launch browser WHILE overlay is still visible (Android 10+
@@ -1565,6 +1578,14 @@ class ChatHeadService : Service() {
                 }
                 try { startActivity(intent) } catch (_: Exception) {}
                 hideOverlay()
+            },
+            // A picture beside a message (theirs or yours): that profile, then back here
+            onAvatarTap = { user ->
+                if (user.isNotBlank()) {
+                    hideOverlayTemporarily(alsoBubble = true)
+                    try { com.silvershireinn.app.ui.contacts.ProfileSheetActivity.start(this, user) }
+                    catch (_: Throwable) { restoreOverlayIfNeeded() }
+                }
             }
         )
         recycler.adapter = adapter
@@ -1867,7 +1888,12 @@ class ChatHeadService : Service() {
         // inputField already declared in swipe-to-reply section above
         setupEmojiGrid(emojiGrid, inputField)
         btnEmoji.setOnClickListener {
-            emojiGrid.visibility = if (emojiGrid.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (emojiGrid.visibility == View.VISIBLE) emojiGrid.visibility = View.GONE
+            else {
+                (emojiGrid.getChildAt(0) as? com.silvershireinn.app.ui.chat.EmojiPanel)?.reload()
+                try { (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(inputField.windowToken, 0) } catch (_: Exception) {}
+                emojiGrid.visibility = View.VISIBLE
+            }
         }
 
         // ── Input / send / mic ────────────────────────────────────────────────
@@ -2033,6 +2059,11 @@ class ChatHeadService : Service() {
             }
         }
 
+        // Tapping the typing box: the keyboard comes back in place of the emoji panel
+        inputField.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_DOWN) view.findViewById<View?>(R.id.overlayEmojiGrid)?.let { if (it.visibility == View.VISIBLE) it.visibility = View.GONE }
+            false
+        }
         inputField.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
                 androidx.core.view.ViewCompat.requestApplyInsets(view)
@@ -2526,11 +2557,19 @@ class ChatHeadService : Service() {
             if (msg.isSent && msg.isRead) options += "✓✓  Seen"
         }
 
+        // Reactions along the top (same as the app): tap one and it sticks to the message
+        var menuRef: android.app.AlertDialog? = null
+        val canReact = !msg.isDeleted && !msg.isUploading && !isCall && contactId != "Silvershire Updates"
+        val reactRow = if (canReact) com.silvershireinn.app.ui.chat.Reactions.quickRow(ctx, com.silvershireinn.app.ui.chat.Reactions.mine(msg),
+            onPick = { e -> menuRef?.dismiss(); overlayReact(msg, e) },
+            onMore = { menuRef?.dismiss(); com.silvershireinn.app.ui.chat.Reactions.showFullPicker(ctx, true) { e -> overlayReact(msg, e) } }) else null
+
         // Use AlertDialog.Builder (not Material) — more reliable from a Service context.
         // Always set TYPE_APPLICATION_OVERLAY on the window before show() so the dialog
         // appears above the overlay window rather than failing with a null token.
         val dialog = android.app.AlertDialog.Builder(ctx)
             .setTitle(null)
+            .apply { if (reactRow != null) setCustomTitle(reactRow) }
             .setItems(options.map { com.silvershireinn.app.utils.ThemeIcons.iconize(ctx, it) }.toTypedArray()) { _, which ->
                 when (options[which]) {
                     "✕  Cancel upload" -> {
@@ -2610,6 +2649,7 @@ class ChatHeadService : Service() {
                 }
             }
             .create()
+        menuRef = dialog
         try {
             dialog.window?.setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
             dialog.show()
@@ -2619,9 +2659,46 @@ class ChatHeadService : Service() {
         }
     }
 
+    private fun overlayReact(msg: com.silvershireinn.app.model.Message, emoji: String?) {
+        com.silvershireinn.app.ui.chat.Reactions.send(msg, emoji) { err -> Handler(Looper.getMainLooper()).post { showOverlaySnackbar(err) } }
+    }
+
+    /** Tapped the reactions under a bubble: who reacted, and change or take back yours. */
+    private fun showOverlayReactions(msg: com.silvershireinn.app.model.Message, ctx: android.content.Context, contactId: String) {
+        var dlg: android.app.AlertDialog? = null
+        val canReact = !msg.isDeleted && contactId != "Silvershire Updates"
+        val row = if (canReact) com.silvershireinn.app.ui.chat.Reactions.quickRow(ctx, com.silvershireinn.app.ui.chat.Reactions.mine(msg),
+            onPick = { e -> dlg?.dismiss(); overlayReact(msg, e) },
+            onMore = { dlg?.dismiss(); com.silvershireinn.app.ui.chat.Reactions.showFullPicker(ctx, true) { e -> overlayReact(msg, e) } }) else null
+        val d = android.app.AlertDialog.Builder(ctx)
+            .setTitle("Reactions")
+            .setMessage(com.silvershireinn.app.ui.chat.Reactions.whoText(msg))
+            .apply { if (row != null) setView(row) }
+            .setPositiveButton("Close", null)
+            .create()
+        dlg = d
+        try {
+            d.window?.setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            d.show()
+        } catch (_: Exception) {}
+    }
+
     // ── Emoji grid setup ──────────────────────────────────────────────────────
 
+    /** Every emoji, in tabs (recent first), with a back button and backspace: same panel as the app. */
     private fun setupEmojiGrid(grid: LinearLayout, target: EditText) {
+        grid.removeAllViews()
+        grid.setPadding(0, 0, 0, 0)
+        val panel = com.silvershireinn.app.ui.chat.EmojiPanel(grid.context)
+        panel.onPick = { e -> com.silvershireinn.app.ui.chat.EmojiRecents.insert(target, e) }
+        panel.onBackspace = { com.silvershireinn.app.ui.chat.EmojiRecents.backspace(target) }
+        panel.onBack = { grid.visibility = View.GONE }
+        val h = (minOf(250f, resources.displayMetrics.heightPixels / resources.displayMetrics.density * 0.32f) * resources.displayMetrics.density).toInt()
+        grid.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h))
+    }
+
+    @Suppress("unused")
+    private fun setupEmojiGridOld(grid: LinearLayout, target: EditText) {
         val emojis = listOf(
             "😀","😂","😍","😎","🥰","😭","😤","🤔","😴","🤩",
             "👍","👎","❤️","🔥","✨","🎉","👏","🙌","💪","🤝",
@@ -3140,7 +3217,7 @@ class ChatHeadService : Service() {
             avatar.addView(tv)
             // Unread count for the other conversations.
             val unread = activeSenders[user] ?: 0
-            avatar.addView(TextView(this).apply {
+            val chipBadge = TextView(this).apply {
                 tag = "badge"
                 text = if (unread > 99) "99+" else unread.toString()
                 textSize = 9f
@@ -3152,7 +3229,8 @@ class ChatHeadService : Service() {
                 background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(0xFFE53935.toInt()); setStroke((1.5f * dp).toInt(), Color.WHITE) }
                 visibility = if (unread > 0 && !isCurrent) View.VISIBLE else View.GONE
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, (16 * dp).toInt(), Gravity.TOP or Gravity.END)
-            })
+            }
+            avatar.addView(chipBadge)
             // Status dot (Active / Online / ...) on the head's lower right
             val sDot = androidx.cardview.widget.CardView(this).apply {
                 tag = "status_dot"
@@ -3167,7 +3245,7 @@ class ChatHeadService : Service() {
             attachSwitcherHeadDrag(avatar, user)
             avatar.setTag(R.id.switcher_user, user)
             row.addView(avatar)
-            com.silvershireinn.app.utils.ProfileFrames.applyFloating(avatar, user, dot = sDot)   // their border, in room of its own; the dot on top
+            com.silvershireinn.app.utils.ProfileFrames.applyFloating(avatar, user, dot = sDot, badge = chipBadge)   // their border, in room of its own; the dot and count on top
         }
     }
 

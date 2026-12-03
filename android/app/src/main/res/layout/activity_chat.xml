@@ -105,11 +105,20 @@
             android:clipChildren="false"
             android:clipToPadding="false"
             android:background="?attr/selectableItemBackground">
+            <!-- The picture and its status dot (Active / Online / ...), like the floating chat -->
+            <FrameLayout
+                android:id="@+id/toolbarAvatarSlot"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_gravity="center_vertical"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:visibility="gone">
             <androidx.cardview.widget.CardView
                 android:id="@+id/toolbarAvatarCard"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:layout_gravity="center_vertical"
+                android:layout_gravity="center"
                 app:cardCornerRadius="18dp"
                 app:cardElevation="0dp"
                 android:visibility="gone">
@@ -124,6 +133,16 @@
                     android:layout_height="match_parent"
                     android:visibility="gone" />
             </androidx.cardview.widget.CardView>
+            <androidx.cardview.widget.CardView
+                android:id="@+id/toolbarStatusDot"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_gravity="bottom|end"
+                android:visibility="gone"
+                app:cardCornerRadius="6dp"
+                app:cardElevation="0dp"
+                app:cardBackgroundColor="#FF4CAF50" />
+            </FrameLayout>
 
             <LinearLayout
                 android:layout_width="wrap_content"
@@ -417,7 +436,7 @@
         android:background="@drawable/bg_composer_bar"
         android:padding="10dp"
         android:gravity="center_vertical"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/emojiPanelHost"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
@@ -489,6 +508,16 @@
             app:elevation="2dp" />
 
     </LinearLayout>
+
+    <!-- ── Emoji panel: in place of the keyboard, under the typing bar ─────── -->
+    <FrameLayout
+        android:id="@+id/emojiPanelHost"
+        android:layout_width="0dp"
+        android:layout_height="290dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
     <!-- ── Scroll-to-bottom FAB ──────────────────────────────────────────── -->
     <com.google.android.material.floatingactionbutton.FloatingActionButton

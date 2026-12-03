@@ -49,6 +49,16 @@
         <item name="android:textSize">12sp</item>
     </style>
 
+    <!-- A sheet over the home screen (profile opened from the floating chat) -->
+    <style name="Theme.Silvershire.Sheet" parent="Theme.Silvershire">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+
     <style name="Theme.Silvershire.Splash" parent="Theme.Silvershire">
         <item name="android:windowBackground">@color/color_background</item>
         <item name="android:windowFullscreen">true</item>

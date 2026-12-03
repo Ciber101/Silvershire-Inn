@@ -70,9 +70,11 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
         view.viewTreeObserver.addOnGlobalLayoutListener(bannerSizer)
 
         val username = arguments?.getString(ARG_USERNAME) ?: return
+        // Your own picture tapped in a chat: your profile, as your friends see it
+        val self = username == PreferenceManager.username
 
         // ── Name + initials + avatar color ───────────────────────────────────
-        val displayName = PreferenceManager.displayNameFor(username)
+        val displayName = if (self) PreferenceManager.myDisplayName.ifBlank { username } else PreferenceManager.displayNameFor(username)
         binding.tvContactUsername.text = displayName
         binding.tvCanonicalUsername.text = "Username: $username"
         binding.tvCanonicalUsername.visibility = android.view.View.VISIBLE
@@ -80,10 +82,18 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
         binding.cvContactPic.setCardBackgroundColor(username.toAvatarColor())
 
         // ── Online status / presence ─────────────────────────────────────────
-        val isOnline = com.silvershireinn.app.network.OnlineStatusManager.isOnline(username)
-        val label = com.silvershireinn.app.network.OnlineStatusManager.statusLabel(username)
+        val osm = com.silvershireinn.app.network.OnlineStatusManager
+        if (self) {
+            val mode = PreferenceManager.presenceMode
+            val col = if (osm.normalizePresenceMode(mode) == "online") osm.ACTIVE_COLOR else osm.colorForMode(mode)
+            binding.onlineIndicator.setCardBackgroundColor(col)
+            binding.tvOnlineStatus.text = osm.modeLabel(mode)
+            binding.tvOnlineStatus.setTextColor(col)
+        } else {
+        val isOnline = osm.isOnline(username)
+        val label = osm.statusLabel(username)
         binding.onlineIndicator.setCardBackgroundColor(
-            com.silvershireinn.app.network.OnlineStatusManager.statusColor(username)
+            osm.statusColor(username)
         )
         binding.tvOnlineStatus.text = when {
             label.isNotBlank() -> label
@@ -91,8 +101,9 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
             else -> "Offline"
         }
         binding.tvOnlineStatus.setTextColor(
-            com.silvershireinn.app.network.OnlineStatusManager.statusColor(username)
+            osm.statusColor(username)
         )
+        }
 
         // ── Avatar shape + profile media ─────────────────────────────────────
         val shape = AvatarShapeHelper.forUser(username)
@@ -111,7 +122,7 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
             AvatarShapeHelper.applyClip(binding.vvContactPic, shape)
         } catch (_: Exception) {}
 
-        val picFile = ProfileMediaHelper.contactPic(requireContext(), username)
+        val picFile = if (self) ProfileMediaHelper.findOwnProfilePic(requireContext()) else ProfileMediaHelper.contactPic(requireContext(), username)
         if (picFile != null && picFile.exists()) {
             binding.tvContactInitials.visibility = View.GONE
             if (ProfileMediaHelper.isVideoPath(picFile.absolutePath)) {
@@ -132,7 +143,7 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
         }
 
         // ── Banner ────────────────────────────────────────────────────────────
-        val bannerFile = ProfileMediaHelper.contactBanner(requireContext(), username)
+        val bannerFile = if (self) ProfileMediaHelper.findOwnBanner(requireContext()) else ProfileMediaHelper.contactBanner(requireContext(), username)
         if (bannerFile != null && bannerFile.exists()) {
             if (ProfileMediaHelper.isVideoPath(bannerFile.absolutePath)) {
                 binding.ivContactBanner.visibility = View.GONE
@@ -148,6 +159,25 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
             binding.ivContactBanner.visibility = View.GONE
         }
 
+        if (self) {
+            // No calling or blocking yourself: one row that opens your profile to edit it
+            binding.layoutContactActions.visibility = View.GONE
+            binding.rowNickname.visibility = View.GONE
+            binding.rowBlock.visibility = View.GONE
+            binding.rowDelete.visibility = View.GONE
+            ((binding.rowChatSettings as ViewGroup).getChildAt(0) as? android.widget.TextView)?.text = "Edit my profile"
+            binding.rowChatSettings.setOnClickListener {
+                HapticUtil.vibrate(requireContext())
+                leaving()
+                startActivity(Intent(requireContext(), com.silvershireinn.app.ui.main.MainActivity::class.java)
+                    .putExtra("open_tab", "profile")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                dismiss()
+            }
+            binding.btnClose.setOnClickListener { HapticUtil.vibrate(requireContext()); dismiss() }
+            return
+        }
+
         // ── Nickname ──────────────────────────────────────────────────────────
         val savedNick = PreferenceManager.getNickname(username)
         binding.tvNickname.text = savedNick.ifBlank { "None" }
@@ -156,6 +186,7 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
         // ── Chat settings ─────────────────────────────────────────────────────
         binding.rowChatSettings.setOnClickListener {
             HapticUtil.vibrate(requireContext())
+            leaving()
             startActivity(
                 Intent(requireContext(), ChatSettingsActivity::class.java)
                     .putExtra("contact_username", username)
@@ -165,6 +196,7 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
         // ── Action buttons ────────────────────────────────────────────────────
         binding.btnMessage.setOnClickListener {
             HapticUtil.vibrate(requireContext())
+            leaving()
             dismiss()
             startActivity(
                 Intent(requireContext(), ChatActivity::class.java)
@@ -179,6 +211,7 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
                 return@setOnClickListener
             }
             com.silvershireinn.app.utils.CallConfirm.voice(requireContext(), username) {
+                leaving()
                 dismiss()
                 CallManager.placeCall(username)
                 startActivity(CallActivity.outgoingIntent(requireContext(), username))
@@ -192,6 +225,7 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
                 return@setOnClickListener
             }
             com.silvershireinn.app.utils.CallConfirm.video(requireContext(), username) {
+                leaving()
                 dismiss()
                 VideoCallManager.placeCall(username)
                 startActivity(VideoCallActivity.outgoingIntent(requireContext(), username))
@@ -232,6 +266,14 @@ class ContactProfileBottomSheet : BottomSheetDialogFragment() {
 
         // ── Close button ──────────────────────────────────────────────────────
         binding.btnClose.setOnClickListener { HapticUtil.vibrate(requireContext()); dismiss() }
+    }
+
+    /** Opened from the floating chat and going on into the app: the floating chat closes to its head. */
+    private fun leaving() { (activity as? ProfileSheetActivity)?.leaving = true }
+
+    override fun onDismiss(dialog: android.content.DialogInterface) {
+        super.onDismiss(dialog)
+        (activity as? ProfileSheetActivity)?.let { if (!it.isFinishing) it.finish() }
     }
 
     // ── Nickname dialog ───────────────────────────────────────────────────────

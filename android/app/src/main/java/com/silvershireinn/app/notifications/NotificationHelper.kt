@@ -440,7 +440,8 @@ object NotificationHelper {
          .setShowsUserInterface(false)
          .build()
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val builder = NotificationCompat.Builder(context,
+            com.silvershireinn.app.utils.VibrationStyles.messageChannel(context, CHANNEL_MESSAGES, "Silvershire Messages"))
             .setSmallIcon(R.drawable.ic_flame)
             .setContentTitle(title)
             .setContentText(shownText)

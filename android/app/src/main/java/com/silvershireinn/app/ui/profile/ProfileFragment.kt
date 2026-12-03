@@ -275,6 +275,9 @@ class ProfileFragment : Fragment() {
         binding.switchNotificationPreview.setOnCheckedChangeListener { _, checked ->
             PreferenceManager.notificationPreview = checked
         }
+        // Vibration style for new messages (each choice buzzes once so it can be felt)
+        binding.tvNotifVibration.text = com.silvershireinn.app.utils.VibrationStyles.style().name
+        binding.rowNotifVibration.setOnClickListener { showVibrationPicker() }
 
         // Master notifications switch - when off, the connection still runs but no
         // message/friend-request alerts are posted (incoming calls are unaffected).
@@ -1459,6 +1462,26 @@ class ProfileFragment : Fragment() {
      * Change the account password: the one the app lock asks for (and the fallback for the PIN /
      * fingerprint). It belongs to this phone; the web app keeps its own (change it there too).
      */
+    private fun showVibrationPicker() {
+        val ctx = requireContext()
+        val vs = com.silvershireinn.app.utils.VibrationStyles
+        val styles = vs.ALL
+        var pick = styles.indexOfFirst { it.id == vs.current }.coerceAtLeast(0)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("Message vibration")
+            .setSingleChoiceItems(styles.map { it.name }.toTypedArray(), pick) { _, which ->
+                pick = which
+                vs.preview(ctx, styles[which].id)
+            }
+            .setPositiveButton("Save") { _, _ ->
+                vs.current = styles[pick].id
+                vs.messageChannel(ctx.applicationContext, com.silvershireinn.app.notifications.NotificationHelper.CHANNEL_MESSAGES, "Silvershire Messages")
+                _binding?.tvNotifVibration?.text = styles[pick].name
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showChangeAccountPassword() {
         val ctx = requireContext()
         val has = PreferenceManager.passwordHash.isNotBlank()

@@ -107,7 +107,7 @@ object ProfileFrames {
      * inside that room, with a little to spare. Drawn on the row's overlay.
      */
     /** Returns the room reserved on each side (0 when there is no border). */
-    fun applyFloating(avatar: View?, user: String?, reserve: Boolean = true, dot: View? = null): Int {
+    fun applyFloating(avatar: View?, user: String?, reserve: Boolean = true, dot: View? = null, badge: View? = null): Int {
         avatar ?: return 0
         val first = avatar.parent as? ViewGroup ?: return 0
         // The slot is the picture itself, or the small box holding it (picture + online dot)
@@ -127,10 +127,11 @@ object ProfileFrames {
         dot?.alpha = 0f            // drawn by the border instead, on top of it (FloatingFrame.dot)
         val shape = shapeName(AvatarShapeHelper.forUser(user))
         val room = (slot.getTag(R_ROOM) as? Int) ?: 0
-        if (old != null && old.id == id && old.shape == shape && old.host === host) { old.dot = dot; host.invalidate(); return room }
+        if (old != null && old.id == id && old.shape == shape && old.host === host) { old.dot = dot; old.badge = badge; host.invalidate(); return room }
         if (old != null) { old.detach(); old.host.overlay.remove(old) }
         val f = FloatingFrame(avatar.context.applicationContext, id, shape, avatar, slot, host)
         f.dot = dot
+        f.badge = badge
         host.overlay.add(f)
         avatar.setTag(R_FLOAT, f)
         host.invalidate()
@@ -167,6 +168,8 @@ object ProfileFrames {
         private val tmp = Rect()
         /** Online dot: drawn on the picture's rim, ABOVE the border (it used to hide under it). */
         var dot: View? = null
+        /** Unread count inside the picture: drawn again here so it sits ABOVE the border too. */
+        var badge: View? = null
         // Worked out by measure(): the picture's centre, full border size and the fit
         private var gx = 0f; private var gy = 0f; private var gFull = 0f; private var gK = 1f; private var gA = 0
         /** Right after layout and BEFORE anything is drawn: the picture gets its fitted size, so it
@@ -258,6 +261,15 @@ object ProfileFrames {
                 val dx = cx + pr; val dy = cy + pr
                 dotPaint.color = 0xFF16161A.toInt(); c.drawCircle(dx, dy, dr + 2f * v.resources.displayMetrics.density, dotPaint)
                 dotPaint.color = col; c.drawCircle(dx, dy, dr, dotPaint)
+            }
+            val ob = badge
+            if (ob != null && ob.visibility == View.VISIBLE && ob.width > 0 && ob.parent === v) {
+                val s = v.scaleX
+                val save = c.save()
+                c.translate(cx + (ob.left - v.width / 2f) * s, cy + (ob.top - v.height / 2f) * s)
+                c.scale(s, s)
+                ob.draw(c)
+                c.restoreToCount(save)
             }
         }
         override fun setAlpha(a: Int) {}

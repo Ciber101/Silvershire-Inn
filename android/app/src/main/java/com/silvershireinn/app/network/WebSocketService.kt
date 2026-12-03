@@ -1039,6 +1039,9 @@ class WebSocketService : Service() {
                     var latestPreview: String? = null
                     var insertedAny = false
                     val missed = mutableListOf<Pair<String, String>>()   // messageId to preview
+                    // Reactions: the ones on these messages (and ones taken back meanwhile)
+                    val reacted = try { SilvershireApp.database.messageDao().reactedIds(withUser).toHashSet() } catch (_: Exception) { hashSetOf<String>() }
+                    val rxQueue = mutableListOf<Pair<String, org.json.JSONObject?>>()
                     for (i in 0 until msgs.length()) {
                         val m = msgs.optJSONObject(i) ?: continue
                         val messageId = m.optString("messageId").takeIf { it.isNotBlank() } ?: continue
@@ -1054,6 +1057,8 @@ class WebSocketService : Service() {
                         // Already stored: skip BEFORE decrypting. Every reconnect replays up to 200
                         // messages per friend and each RSA decrypt is slow on a cheap phone. The one
                         // exception is an old bad row (attachment stored as raw JSON text).
+                        val rxj = m.optJSONObject("reactions")
+                        if (rxj != null || messageId in reacted) rxQueue += messageId to rxj
                         val existing = messageRepo.getMessageById(messageId)
                         if (existing != null && (existing.attachmentId != null ||
                                 !existing.encryptedPayload.trimStart().startsWith("{"))) continue
@@ -1102,6 +1107,7 @@ class WebSocketService : Service() {
                     if (insertedAny && latestTs != null && latestPreview != null) {
                         messageRepo.applyHistoryConversationPreview(withUser, latestPreview!!, latestTs!!)
                     }
+                    applyHistoryReactions(rxQueue, json.optJSONArray("reactionUpdates"))
                     if (missed.isNotEmpty()) {
                         for ((mid, _) in missed) WebSocketManager.sendDeliveryReceipt(me, withUser, mid)
                         val viewing = com.silvershireinn.app.ui.chat.ChatActivity.activeChatContact == withUser ||
@@ -1242,6 +1248,15 @@ class WebSocketService : Service() {
                 if (me.isNotBlank()) messageRepo.deleteConversation(me)
             }
 
+            // Someone reacted to a message (or took their reaction back): payload is the
+            // encrypted emoji, null when removed. Our own come back too (other devices).
+            "reaction" -> {
+                val messageId = json.optString("messageId")
+                val from = json.optString("from")
+                if (messageId.isBlank() || from.isBlank()) return
+                val payload = if (json.isNull("payload")) null else json.optString("payload").takeIf { it.isNotBlank() }
+                scope.launch { try { com.silvershireinn.app.ui.chat.Reactions.applyEvent(messageId, from, payload) } catch (_: Exception) {} }
+            }
             "message_deleted" -> {
                 val messageId = json.optString("messageId")
                 if (messageId.isNotBlank()) {
@@ -1605,6 +1620,8 @@ class WebSocketService : Service() {
                     var latestTs: String? = null
                     var latestPreview: String? = null
                     var insertedAny = false
+                    val reacted = try { SilvershireApp.database.messageDao().reactedIds(groupId).toHashSet() } catch (_: Exception) { hashSetOf<String>() }
+                    val rxQueue = mutableListOf<Pair<String, org.json.JSONObject?>>()
                     for (i in 0 until msgs.length()) {
                         val m         = msgs.optJSONObject(i) ?: continue
                         val messageId = m.optString("messageId").takeIf { it.isNotBlank() } ?: continue
@@ -1613,6 +1630,8 @@ class WebSocketService : Service() {
                         val timestamp = m.optString("timestamp")
                         if (from.isBlank() || payload.isBlank()) continue
                         if ((com.silvershireinn.app.utils.isoToMillis(timestamp) ?: Long.MAX_VALUE) <= groupClearedBefore) continue
+                        val rxj = m.optJSONObject("reactions")
+                        if (rxj != null || messageId in reacted) rxQueue += messageId to rxj
                         if (messageRepo.getMessageById(messageId) != null) continue
                         val isSent = from == me
                         val preview = messageRepo.insertGroupHistorical(
@@ -1630,12 +1649,25 @@ class WebSocketService : Service() {
                             groupId, latestPreview!!, latestTs!!, group.name
                         )
                     }
+                    applyHistoryReactions(rxQueue, json.optJSONArray("reactionUpdates"))
                 }
             }
         }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /** Reactions from a history reply: on its messages, plus changes to older ones ("reactionUpdates"). */
+    private suspend fun applyHistoryReactions(queue: List<Pair<String, org.json.JSONObject?>>, updates: org.json.JSONArray?) {
+        try {
+            for ((id, rx) in queue) com.silvershireinn.app.ui.chat.Reactions.applyFromServer(id, rx)
+            if (updates != null) for (i in 0 until updates.length()) {
+                val u = updates.optJSONObject(i) ?: continue
+                val id = u.optString("messageId").takeIf { it.isNotBlank() } ?: continue
+                com.silvershireinn.app.ui.chat.Reactions.applyFromServer(id, u.optJSONObject("reactions"))
+            }
+        } catch (e: Exception) { android.util.Log.w("WebSocketService", "reactions: ${e.javaClass.simpleName}") }
+    }
 
     /**
      * Wipes all local account data: Room DB, cached profile/banner files, and account prefs.

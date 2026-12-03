@@ -282,6 +282,14 @@
             android:exported="false"
             android:stopWithTask="true" />
 
+        <!-- Profile sheet opened from the floating chat -->
+        <activity
+            android:name=".ui.contacts.ProfileSheetActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Silvershire.Sheet" />
+
         <!-- Invisible proxy Activity for chat-head file/camera/STT pickers -->
         <activity
             android:name=".ui.chathead.ChatHeadPickerActivity"

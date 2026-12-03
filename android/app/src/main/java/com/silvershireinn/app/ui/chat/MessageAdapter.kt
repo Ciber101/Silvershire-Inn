@@ -75,7 +75,9 @@ class MessageAdapter(
      */
     val onOpenUrl: ((String) -> Unit)? = null,
     /** Tapped the sender's portrait beside a received message. */
-    private val onAvatarTap: (String) -> Unit = {}
+    private val onAvatarTap: (String) -> Unit = {},
+    /** Tapped the reactions under a bubble. */
+    private val onReactionTap: (Message) -> Unit = {}
 ) : ListAdapter<Message, RecyclerView.ViewHolder>(DIFF) {
 
     // ── Sender portrait beside received messages ─────────────────────────────
@@ -146,7 +148,7 @@ class MessageAdapter(
             iv.setImageDrawable(null)
             iv.visibility = View.GONE
         }
-        if (mine) frame.setOnClickListener(null) else frame.setOnClickListener { onAvatarTap(user) }
+        frame.setOnClickListener { onAvatarTap(user) }      // yours too: your profile
         frame.contentDescription = user
     }
 
@@ -794,6 +796,15 @@ private fun bindReplyQuote(quoteView: android.widget.TextView, msg: Message): St
             is AudioReceivedVH      -> { sealBelow = true; holder.bind(msg); bindSenderAvatar(holder.binding.avatarFrame, holder.binding.ivSenderAvatar, holder.binding.tvSenderInitials, msg, position, bubble = holder.binding.bubbleAudioReceived) }
             is CallSentVH           -> holder.bind(msg)
             is CallReceivedVH       -> holder.bind(msg)
+        }
+        // Emoji reactions under the bubble's corner
+        when (holder) {
+            is SentVH               -> Reactions.bindPill(holder.binding.root, holder.binding.bubbleSent, msg, true, onReactionTap)
+            is ReceivedVH           -> Reactions.bindPill(holder.binding.root, holder.binding.bubbleReceived, msg, false, onReactionTap)
+            is AttachmentSentVH     -> Reactions.bindPill(holder.binding.root, holder.binding.bubbleAttachmentSent, msg, true, onReactionTap)
+            is AttachmentReceivedVH -> Reactions.bindPill(holder.binding.root, holder.binding.bubbleAttachmentReceived, msg, false, onReactionTap)
+            is AudioSentVH          -> Reactions.bindPill(holder.binding.root, holder.binding.bubbleAudioSent, msg, true, onReactionTap)
+            is AudioReceivedVH      -> Reactions.bindPill(holder.binding.root, holder.binding.bubbleAudioReceived, msg, false, onReactionTap)
         }
     }
 

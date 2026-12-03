@@ -27,7 +27,9 @@ data class Message(
     // Reset to false (and attachmentId filled in) once upload completes.
     val isUploading: Boolean = false,
     // Non-null when this message belongs to a group chat.
-    val groupId: String? = null
+    val groupId: String? = null,
+    /** Reactions as {"username": "emoji"} (decrypted on this phone); null = none. */
+    val reactions: String? = null
 ) {
     /** True if this message carries an attachment (even if still uploading). */
     val isAttachment: Boolean get() = attachmentName != null

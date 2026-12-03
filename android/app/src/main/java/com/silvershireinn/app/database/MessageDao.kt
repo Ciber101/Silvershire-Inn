@@ -15,6 +15,17 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: Message)
 
+    /** Reactions on one message ({"user": "emoji"} or null). */
+    @Query("SELECT reactions FROM messages WHERE messageId = :messageId LIMIT 1")
+    suspend fun getReactions(messageId: String): String?
+
+    @Query("UPDATE messages SET reactions = :reactions WHERE messageId = :messageId")
+    suspend fun setReactions(messageId: String, reactions: String?)
+
+    /** Messages in a chat that have reactions (a history reply can clear ones removed meanwhile). */
+    @Query("SELECT messageId FROM messages WHERE conversationId = :conversationId AND reactions IS NOT NULL")
+    suspend fun reactedIds(conversationId: String): List<String>
+
     /** Unread received messages per conversation (the app icon's number and notifications follow it). */
     @Query("SELECT conversationId, COUNT(*) AS n FROM messages WHERE isSent = 0 AND isRead = 0 AND isDeleted = 0 GROUP BY conversationId")
     fun unreadByConversation(): kotlinx.coroutines.flow.Flow<List<ConvUnread>>

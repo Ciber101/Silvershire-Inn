@@ -155,8 +155,8 @@ const BRANDING_DIR    = path.join(DATA_DIR, 'branding');
 const APP_VERSION     = {
   // Raise versionCode / versionName together with android/app/build.gradle.kts for every update
   // you publish; notes = what people see in the "Silvershire Updates" chat.
-  versionCode: 39,
-  versionName: '1.0.38',
+  versionCode: 40,
+  versionName: '1.0.39',
   notes: '- Borders: dragons curve smoothly around square and diamond pictures, wings stay on the body\n- Web: pictures with borders shrink to fit their space, profile sheet opens at its final size, picture and shape stay in sync with the phone'
 };
 const UPDATES_USER    = 'Silvershire Updates';
@@ -573,8 +573,15 @@ function sendUpdateNoticeTo(u, payload, messageId, ts) {
   const hist = loadHistory(UPDATES_USER, u);
   hist.push({ from: UPDATES_USER, to: u, payload, messageId, timestamp: ts });
   saveHistory(UPDATES_USER, u, hist);
+  const live = isUserConnected(u);
   sendToUser(u, { type: 'private_message', from: UPDATES_USER, payload, messageId, timestamp: ts });
-  if (users[u]) users[u].lastUpdateNotice = APP_VERSION.versionCode;
+  if (users[u]) {
+    users[u].lastUpdateNotice = APP_VERSION.versionCode;
+    // Reached a device that was online: it popped up there. Only stored for later doesn't
+    // count (it came in quietly with the chat history, no notification).
+    if (live) users[u].updateNoticeLive = APP_VERSION.versionCode;
+  }
+  return live;
 }
 function updatesBlockedBy(u) {
   const removed = (users[u] && Array.isArray(users[u].removedContacts) && users[u].removedContacts.includes(UPDATES_USER));
@@ -596,7 +603,8 @@ function updateNoticeText() {
 function updateNoticeForOld(u, ver) {
   if (AtRest.locked() || !users[u] || !(ver > 0) || ver >= APP_VERSION.versionCode) return;
   if (!fs.existsSync(path.join(DOWNLOAD_DIR, 'silvershire-inn.apk'))) return;
-  if ((users[u].lastUpdateNotice || 0) >= APP_VERSION.versionCode || updatesBlockedBy(u)) return;
+  if ((users[u].updateNoticeLive || 0) >= APP_VERSION.versionCode || updatesBlockedBy(u)) return;
+  if (!isUserConnected(u)) return;
   sendUpdateNoticeTo(u, updateNoticeText(), crypto.randomBytes(8).toString('hex') + '_' + u, new Date().toISOString());
   saveJSON(FRIENDS_FILE, friends); saveJSON(USERS_FILE, users);
   console.log('[UPDATES] ' + u + ' is on app ' + ver + ': sent the notice for ' + APP_VERSION.versionName);
@@ -615,7 +623,7 @@ function publishUpdateNotice(customText, force) {
   const payload = customText || defaultNotes;
   const midBase = crypto.randomBytes(8).toString('hex');
   const ts = new Date().toISOString();
-  let sent = 0;
+  let sent = 0, later = 0;
   for (const u of Object.keys(users)) {
     if (u === UPDATES_USER || (users[u] && users[u].system)) continue;
     // Blockable: if the user removed/blocked the Updates bot, skip DMing them.
@@ -624,12 +632,16 @@ function publishUpdateNotice(customText, force) {
     // already runs it: nothing to announce. A custom message (admin panel) always goes.
     if (!customText && !force && (users[u].lastUpdateNotice || 0) >= APP_VERSION.versionCode) continue;
     if (!customText && (users[u].appVersion || 0) >= APP_VERSION.versionCode) continue;
+    // Offline right now (after a publish the phones are still reconnecting): they get it the
+    // moment their phone signs in, as a real notification (updateNoticeForOld), instead of
+    // quietly in the chat history with no notification.
+    if (!customText && !isUserConnected(u)) { later++; continue; }
     sendUpdateNoticeTo(u, payload, midBase + '_' + u, ts);
     sent++;
   }
   saveJSON(FRIENDS_FILE, friends);
   saveJSON(USERS_FILE, users);
-  console.log('[UPDATES] notice sent to', sent, 'users');
+  console.log('[UPDATES] notice sent to', sent, 'users' + (later ? ', ' + later + ' more when their phone signs in' : ''));
 }
 
 function saveJSON(file, data) {
@@ -1045,6 +1057,24 @@ function leftActive(username) {
     activeGrace.delete(username);
     if (!isUserActive(username) && isUserConnected(username)) notifyOnlineStatus(username, true);
   }, ACTIVE_GRACE_MS));
+}
+/** Reactions changed after [sinceMs] on messages older than that (a "since" history reply has
+ *  only newer messages, so these would be missed). */
+function reactionUpdatesSince(all, sinceMs) {
+  const out = [];
+  for (const m of all) {
+    if (!m.reactedAt || (Date.parse(m.timestamp) || 0) > sinceMs) continue;
+    if ((Date.parse(m.reactedAt) || 0) > sinceMs) out.push({ messageId: m.messageId, reactions: m.reactions || null });
+  }
+  return out;
+}
+
+/** Sending something means they used the app just now, even when no device counted as "in use"
+ *  (a reply from a notification, a tab in the background): last seen moves up to now. */
+function touchSeen(username) {
+  if (isUserShownActive(username) || storedPresenceMode(username) === 'invisible') return;
+  markLastSeen(username);
+  if (isUserConnected(username)) notifyOnlineStatus(username, true);
 }
 /** Back in use: true when they were still inside the grace minute (nothing to announce). */
 function backActive(username) {
@@ -2929,6 +2959,7 @@ wss.on('connection', (ws, req) => {
         // Sending a message implies the sender has read the peer's earlier messages.
         if (!self) noteImpliedRead(username, to, timestamp);
         if (!self) sendToUser(to, { type: 'private_message', ...message });
+        if (!self) touchSeen(username);
         send(ws, { type: 'message_sent', messageId, timestamp });
         // Echo to the sender's OTHER devices (e.g. phone sees what was sent from the
         // web client). Uses a distinct type so existing clients safely ignore it.
@@ -2950,6 +2981,7 @@ wss.on('connection', (ws, req) => {
           type: 'history_response',
           with: to,
           messages: isNaN(sinceMs) ? all : all.filter(m => (Date.parse(m.timestamp) || 0) > sinceMs),
+          ...(isNaN(sinceMs) ? {} : { reactionUpdates: reactionUpdatesSince(all, sinceMs) }),
           ...peerReceiptSnapshot(username, to)
         });
         break;
@@ -3144,6 +3176,40 @@ wss.on('connection', (ws, req) => {
         break;
       }
 
+      // Emoji reaction on a message: one per person, end-to-end encrypted like a message
+      // (payload null takes it back). Kept on the message so every device sees it.
+      case 'react': {
+        if (!username) return;
+        const to = msg.to;
+        const messageId = String(msg.messageId || '').slice(0, 64);
+        const payload = (msg.payload == null || msg.payload === '') ? null : msg.payload;
+        if (!to || !messageId) return;
+        const isGrp = !!groups[to];
+        if (payload !== null && (typeof payload !== 'string' || payload.length > 8192 || !isE2EPayload(payload, isGrp))) {
+          send(ws, { type: 'error', message: 'Reaction refused' }); return;
+        }
+        let history, save, people;
+        if (isGrp) {
+          if (!isGroupMember(username, to)) return;
+          history = loadGroupHistory(to); save = h => saveGroupHistory(to, h); people = groups[to].members;
+        } else {
+          if (!canChat(username, to)) return;
+          history = loadHistory(username, to); save = h => saveHistory(username, to, h); people = to === username ? [username] : [to, username];
+        }
+        const target = history.find(m => m.messageId === messageId);
+        if (!target) return;
+        const r = (target.reactions && typeof target.reactions === 'object') ? target.reactions : {};
+        if (payload) r[username] = payload; else delete r[username];
+        if (Object.keys(r).length) target.reactions = r; else delete target.reactions;
+        target.reactedAt = new Date().toISOString();
+        save(history);
+        const out = { type: 'reaction', messageId, from: username, to, payload };
+        if (isGrp) out.groupId = to;
+        for (const u of new Set(people)) sendToUser(u, out);
+        if (!isGrp && to !== username) touchSeen(username);
+        break;
+      }
+
       case 'wipe_notes': {
         // Notes: delete every note at once (only your own chat with yourself), on all your devices
         if (!username) return;
@@ -3190,6 +3256,7 @@ wss.on('connection', (ws, req) => {
         for (const m of groups[groupId].members) {
           if (m !== username) sendToUser(m, { type: 'group_message', ...message });
         }
+        touchSeen(username);
         send(ws, { type: 'message_sent', messageId, timestamp });
         // Echo to the sender's other devices (multi-device sync)
         sendToOtherDevices(username, ws, { type: 'message_echo', ...message });
@@ -3214,7 +3281,8 @@ wss.on('connection', (ws, req) => {
         // Messages from panic-locked members are held back until they unlock.
         const gAll = loadGroupHistory(groupId).filter(m => !panicLocked(m.from));
         send(ws, { type: 'group_history_response', groupId,
-                   messages: isNaN(gSince) ? gAll : gAll.filter(m => (Date.parse(m.timestamp) || 0) > gSince) });
+                   messages: isNaN(gSince) ? gAll : gAll.filter(m => (Date.parse(m.timestamp) || 0) > gSince),
+                   ...(isNaN(gSince) ? {} : { reactionUpdates: reactionUpdatesSince(gAll, gSince) }) });
         break;
       }
 

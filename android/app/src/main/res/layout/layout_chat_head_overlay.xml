@@ -222,56 +222,6 @@
 
     </LinearLayout>
 
-    <!-- Recording hint + lock trash -->
-    <LinearLayout
-        android:id="@+id/overlayRecordingBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingHorizontal="8dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/tvOverlayRecordingHint"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:padding="6dp"
-            android:text="Recording... hold 3s to lock"
-            android:textColor="@color/color_error"
-            android:textSize="12sp" />
-
-        <com.silvershireinn.app.ui.chat.WaveformView
-            android:id="@+id/waveformOverlayPending"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:layout_marginHorizontal="6dp"
-            android:visibility="gone" />
-
-        <ImageButton
-            android:id="@+id/btnOverlayPlayPendingRecording"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_voice_play_circle"
-            android:src="@drawable/ic_play"
-            android:tint="@color/color_gold"
-            android:padding="8dp"
-            android:contentDescription="Play recording"
-            android:visibility="gone" />
-
-        <ImageButton
-            android:id="@+id/btnOverlayCancelRecording"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@android:color/transparent"
-            android:src="@drawable/ic_delete"
-            android:tint="@color/color_error"
-            android:contentDescription="Discard recording"
-            android:visibility="gone" />
-    </LinearLayout>
 
     <!-- Message area  -  FrameLayout lets bg views sit behind the RecyclerView -->
     <FrameLayout
@@ -522,6 +472,57 @@
         android:background="@color/color_surface"
         android:padding="4dp"
         android:visibility="gone"/>
+
+    <!-- Recording hint + lock trash -->
+    <LinearLayout
+        android:id="@+id/overlayRecordingBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvOverlayRecordingHint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:padding="6dp"
+            android:text="Recording... hold 3s to lock"
+            android:textColor="@color/color_error"
+            android:textSize="12sp" />
+
+        <com.silvershireinn.app.ui.chat.WaveformView
+            android:id="@+id/waveformOverlayPending"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:layout_marginHorizontal="6dp"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/btnOverlayPlayPendingRecording"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_voice_play_circle"
+            android:src="@drawable/ic_play"
+            android:tint="@color/color_gold"
+            android:padding="8dp"
+            android:contentDescription="Play recording"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/btnOverlayCancelRecording"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@android:color/transparent"
+            android:src="@drawable/ic_delete"
+            android:tint="@color/color_error"
+            android:contentDescription="Discard recording"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <!-- Composer dock matching main chat polish -->
     <LinearLayout

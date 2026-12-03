@@ -959,6 +959,21 @@
   }
   #ctxMenu button:hover { background:var(--panel); }
   #ctxMenu button.danger { color:var(--danger); }
+  /* reactions: quick row on the menu, pill under the bubble */
+  #ctxMenu .rx-quick { display:flex; gap:2px; padding:4px 4px 6px; border-bottom:1px solid var(--border); margin-bottom:4px; }
+  #ctxMenu .rx-quick button { width:auto; padding:6px; font-size:21px; line-height:1; text-align:center; border-radius:50%; }
+  #ctxMenu .rx-quick button.on { background:color-mix(in srgb, var(--gold) 28%, transparent); }
+  #ctxMenu .rx-quick button.more { color:var(--gold); font-size:20px; font-weight:600; min-width:34px; }
+  .msg.has-rx { margin-bottom:16px; }
+  .rx-pill { position:absolute; bottom:-15px; display:flex; gap:6px; align-items:center; padding:3px 8px; min-height:24px; box-sizing:border-box;
+    background:var(--panel2); border:1px solid var(--border); border-radius:13px; font-size:14px; line-height:1; color:var(--text);
+    box-shadow:var(--elev-sm); cursor:pointer; user-select:none; z-index:2; white-space:nowrap; }
+  .msg.sent .rx-pill { right:12px; }
+  .msg.recv .rx-pill { left:12px; }
+  .rx-pill .n { font-size:11.5px; color:var(--text-dim); }
+  .rx-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(40px, 1fr)); gap:4px; max-height:50vh; overflow:auto; }
+  .rx-grid button { background:none; border:none; font-size:24px; padding:6px; border-radius:8px; cursor:pointer; }
+  .rx-grid button:hover { background:var(--panel); }
 
   /* Lightbox */
   #lightbox {
@@ -1866,6 +1881,73 @@ function updateGroupKeys(groupId, keys) {
   LS.set('groupKeys', state.groupKeys);
 }
 /* Encrypt a group message for every member; fetch missing / stale keys first (up to 3 s). */
+/* ── Reactions: one emoji per person per message, end-to-end encrypted like a message ── */
+const QUICK_REACTIONS = ['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F62E}', '\u{1F622}', '\u{1F64F}'];
+const _rxCache = new Map();   // encrypted payload -> emoji
+async function decryptReaction(payload) {
+  if (!payload) return null;
+  if (_rxCache.has(payload)) return _rxCache.get(payload);
+  let em = null;
+  try { em = await Crypto.decryptIfE2E(payload); } catch (_) {}
+  em = em == null ? null : (String(em).trim().slice(0, 24) || null);
+  if (em && _rxCache.size < 3000) _rxCache.set(payload, em);
+  return em;
+}
+/** The server's {user: encrypted emoji} for a message onto the one shown here. */
+async function applyReactionsMap(conv, messageId, enc) {
+  const m = (state.msgs[conv] || []).find(x => x.messageId === messageId);
+  if (!m) return;
+  if (!enc && !m.reactions) return;
+  const out = {};
+  if (enc && typeof enc === 'object') for (const [u, p] of Object.entries(enc)) { const em = await decryptReaction(p); if (em) out[u] = em; }
+  m.reactions = Object.keys(out).length ? out : null;
+}
+function canReactWeb(m) {
+  return m && !m.sys && !m.deleted && !m.locked && !(m.att && !m.att.fileId) && state.current && state.current !== 'Silvershire Updates';
+}
+async function sendReaction(conv, messageId, emoji) {
+  const m = (state.msgs[conv] || []).find(x => x.messageId === messageId);
+  if (!m) return;
+  const mine = m.reactions && m.reactions[state.me];
+  const em = (emoji && emoji === mine) ? null : emoji;    // the same one again takes it back
+  let payload = null;
+  if (em) {
+    try { payload = isGroup(conv) ? await encryptForGroup(conv, em) : await Crypto.encryptE2E(em, conv); }
+    catch (_) { toast("Couldn't react: no encryption key yet"); return; }
+  }
+  if (!wsSend({ type: 'react', to: conv, messageId, payload })) { toast('\u26A0 Not connected. Try again in a moment.'); return; }
+  const r = Object.assign({}, m.reactions || {});
+  if (em) r[state.me] = em; else delete r[state.me];
+  m.reactions = Object.keys(r).length ? r : null;
+  if (state.current === conv) queueRender();
+}
+function rxPillHtml(m) {
+  if (!m.reactions || m.deleted) return '';
+  const counts = new Map();
+  for (const em of Object.values(m.reactions)) counts.set(em, (counts.get(em) || 0) + 1);
+  const parts = [...counts].map(([em, n]) => `<span>${esc(em)}${n > 1 ? `<span class="n"> ${n}</span>` : ''}</span>`).join('');
+  return `<div class="rx-pill" title="Reactions">${parts}</div>`;
+}
+function showReactionsWho(m) {
+  const conv = state.current, safeConv = jsAttr(conv), safeId = jsAttr(m.messageId);
+  const mine = m.reactions && m.reactions[state.me];
+  const rows = Object.entries(m.reactions || {}).map(([u, em]) =>
+    `<div class="ss-row"><div class="grow">${esc(u === state.me ? 'You' : displayName(u))}</div><span style="font-size:22px">${esc(em)}</span></div>`).join('');
+  const quick = canReactWeb(m) ? `<div class="rx-grid" style="margin-top:10px">${QUICK_REACTIONS.map(em =>
+    `<button type="button" onclick="closeModal(); sendReaction(${safeConv}, ${safeId}, '${em}')" ${em === mine ? 'style="background:color-mix(in srgb, var(--gold) 28%, transparent)"' : ''}>${em}</button>`).join('')}
+    <button type="button" onclick="closeModal(); openReactionPicker(${safeConv}, ${safeId})" style="color:var(--gold)">+</button></div>` : '';
+  showModal(`<button class="close-x" onclick="closeModal()" aria-label="Close">${ic('close')}</button>
+    <h2>Reactions</h2>${rows}${quick}
+    ${mine ? `<div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" type="button" onclick="closeModal(); sendReaction(${safeConv}, ${safeId}, null)">Take mine back</button></div>` : ''}`);
+}
+function openReactionPicker(conv, messageId) {
+  const safeConv = jsAttr(conv), safeId = jsAttr(messageId);
+  const list = [...new Set(QUICK_REACTIONS.concat(EMOJIS.filter(Boolean)))];
+  showModal(`<button class="close-x" onclick="closeModal()" aria-label="Close">${ic('close')}</button>
+    <h2>React</h2>
+    <div class="rx-grid">${list.map(em => `<button type="button" onclick="closeModal(); sendReaction(${safeConv}, ${safeId}, '${em}')">${em}</button>`).join('')}</div>`);
+}
+
 async function encryptForGroup(gid, text) {
   const members = ((state.groups[gid] && state.groups[gid].members) || []).filter(u => u && u !== state.me);
   const keyFor = (u) => state.groupKeys[u] || state.contactKeys[u] || null;
@@ -3215,7 +3297,9 @@ async function handleServerMessage(msg) {
       for (const h of (msg.messages || [])) {
         await ingestMessage({ from: h.from, to: h.to, payload: h.payload,
                               messageId: h.messageId, timestamp: h.timestamp, live: false });
+        await applyReactionsMap(other, h.messageId, h.reactions || null);
       }
+      for (const u of (msg.reactionUpdates || [])) await applyReactionsMap(other, u.messageId, u.reactions || null);
       applyPeerReceipts(other, msg);
       if (state.current === other) renderMessages();
       renderContacts();
@@ -3253,6 +3337,19 @@ async function handleServerMessage(msg) {
       // Another of MY devices read this chat — clear local unread / web-heads.
       const other = msg.with || msg.to;
       if (other) applyConversationReadLocal(other);
+      break;
+    }
+
+    case 'reaction': {
+      // Someone reacted (or took it back: payload null). Our own come back too (other devices).
+      const conv = msg.groupId || (msg.from === state.me ? msg.to : msg.from);
+      const m = (state.msgs[conv] || []).find(x => x.messageId === msg.messageId);
+      if (!m) break;
+      const r = Object.assign({}, m.reactions || {});
+      if (msg.payload) { const em = await decryptReaction(msg.payload); if (!em) break; r[msg.from] = em; }
+      else delete r[msg.from];
+      m.reactions = Object.keys(r).length ? r : null;
+      if (state.current === conv) queueRender();
       break;
     }
 
@@ -3419,7 +3516,11 @@ async function handleServerMessage(msg) {
     }
 
     case 'group_history_response': {
-      for (const h of (msg.messages || [])) await ingestGroupMessage({ ...h, groupId: msg.groupId }, false);
+      for (const h of (msg.messages || [])) {
+        await ingestGroupMessage({ ...h, groupId: msg.groupId }, false);
+        await applyReactionsMap(msg.groupId, h.messageId, h.reactions || null);
+      }
+      for (const u of (msg.reactionUpdates || [])) await applyReactionsMap(msg.groupId, u.messageId, u.reactions || null);
       if (state.current === msg.groupId) renderMessages();
       renderContacts();
       break;
@@ -4881,6 +4982,7 @@ function openChat(c) {
   document.getElementById('searchBar').classList.remove('visible');
   clearReply();
   renderChatHeader();
+  applyChatPrefs();
   if (!state.histRequested[c]) {
     state.histRequested[c] = true;
     if (isGroup(c)) wsSend({ type: 'group_history_request', groupId: c });
@@ -5015,7 +5117,7 @@ function renderMessages() {
     const hideAv = withAv && pv && !pv.sys && (mineAv ? pv.sent : (!pv.sent && (pv.from || c) === who));
     const sig = [m.ts, m.deleted, m.locked, m.text, m.att && m.att.fileId, m.att && m.att.name, m.pending,
       m.serverAck, m.delivered, m.read, m.failed, withAv, hideAv, mineAv, clockKey, state.lockedPeers.has(m.from),
-      m.group ? displayName(m.from) : ''].join('\u0001');
+      m.group ? displayName(m.from) : '', m.reactions ? JSON.stringify(m.reactions) : ''].join('\u0001');
     const cached = _msgNodeCache.get(m);
     if (cached && cached.sig === sig && cached.conv === c) { desired.push(cached.node); continue; }
     const el = buildMsgEl(m);
@@ -5042,7 +5144,7 @@ function renderMessages() {
       av.title = displayName(who);
       if (hideAv) av.classList.add('hidden-av');
       else renderAvatar(av, who);
-      av.onclick = (e) => { e.stopPropagation(); if (who !== state.me) openFriendProfile(who); };
+      av.onclick = (e) => { e.stopPropagation(); openFriendProfile(who); };   // yours: your profile
       if (!hideAv) {
         el.classList.add(mineAv ? 'seal-r' : 'seal-l');
         const shp = ((av.className.match(/av-shape-(\w+)/) || [])[1]) || 'circle';
@@ -5227,7 +5329,10 @@ function buildMsgEl(m) {
   const ticks = m.sent ? (m.read ? `<span class="ticks read">\u2713\u2713</span>` : m.delivered ? `<span class="ticks delivered"><span class="c1">\u2713</span><span class="c2">\u2713</span></span>` : m.serverAck ? `<span class="ticks server">\u2713</span>` : `<span class="ticks">\u2713</span>`) : '';
   const sender = (m.group && !m.sent) ? `<div class="sender">${esc(displayName(m.from))}</div>` : '';
   const failed = m.failed ? `<button type="button" class="retry-send" data-retry="${esc(m.messageId)}">Not sent. Retry</button>` : '';
-  el.innerHTML = `${sender}${body}<div class="meta">${failed}${fmtTime(m.ts)} ${m.failed ? '' : ticks}</div>`;
+  el.innerHTML = `${sender}${body}<div class="meta">${failed}${fmtTime(m.ts)} ${m.failed ? '' : ticks}</div>${rxPillHtml(m)}`;
+  if (m.reactions) el.classList.add('has-rx');
+  const pill = el.querySelector('.rx-pill');
+  if (pill) pill.onclick = (e) => { e.stopPropagation(); showReactionsWho(m); };
   fillLinkSlot(el);
   el.oncontextmenu = (e) => { e.preventDefault(); showCtxMenu(e, m); };
   attachReplySwipe(el, m);
@@ -5563,6 +5668,24 @@ async function copyPicture(img) {
 function showCtxMenu(e, m) {
   const menu = document.getElementById('ctxMenu');
   menu.innerHTML = '';
+  // Reactions along the top: click one and it sticks to the message
+  if (canReactWeb(m)) {
+    const conv = state.current, mine = m.reactions && m.reactions[state.me];
+    const row = document.createElement('div'); row.className = 'rx-quick';
+    const opts = QUICK_REACTIONS.slice();
+    if (mine && !opts.includes(mine)) opts.push(mine);
+    for (const em of opts) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = em;
+      b.title = em === mine ? 'Take back' : 'React ' + em;
+      if (em === mine) b.className = 'on';
+      b.onclick = () => { hideCtxMenu(); sendReaction(conv, m.messageId, em); };
+      row.appendChild(b);
+    }
+    const more = document.createElement('button'); more.type = 'button'; more.className = 'more'; more.textContent = '+'; more.title = 'More emoji';
+    more.onclick = () => { hideCtxMenu(); openReactionPicker(conv, m.messageId); };
+    row.appendChild(more);
+    menu.appendChild(row);
+  }
   // the picture in this message (right-click on a picture: Copy picture)
   const picEl = (m.att && (m.att.mime || '').startsWith('image/') && e.currentTarget && e.currentTarget.querySelector)
     ? e.currentTarget.querySelector('img.att') : null;
@@ -7057,6 +7180,7 @@ function openChatMenu(e) {
     menu.style.top = Math.min(e.clientY, innerHeight - 140) + 'px';
     return;
   }
+  add('⚙️ Chat settings', () => openChatSettings(c));
   if (!isGroup(c)) add('✏️ Set nickname', () => openNicknameEditor(c));
   add(state.mutes[c] ? '🔔 Unmute' : '🔇 Mute notifications', () => {
     if (state.mutes[c]) delete state.mutes[c]; else state.mutes[c] = true;
@@ -7075,6 +7199,102 @@ function openChatMenu(e) {
   menu.style.left = Math.min(e.clientX, innerWidth - 200) + 'px';
   menu.style.top  = (e.clientY + 8) + 'px';
   e.stopPropagation();
+}
+
+/* Per-chat look (this browser only, like the phone's own chat settings): their bubble color,
+   text color, background color or picture, font. */
+const CHAT_FONTS = [['', 'Default'], ['Georgia, serif', 'Georgia'], ['"Times New Roman", serif', 'Times'],
+  ['Arial, Helvetica, sans-serif', 'Arial'], ['Verdana, sans-serif', 'Verdana'], ['"Trebuchet MS", sans-serif', 'Trebuchet'],
+  ['"Courier New", monospace', 'Courier'], ['"Comic Sans MS", cursive', 'Comic'], ['"Palatino Linotype", Palatino, serif', 'Palatino']];
+function chatPrefs(c) { const all = LS.get('chatPrefs', {}) || {}; return all[c] || {}; }
+function setChatPref(c, k, v) {
+  const all = LS.get('chatPrefs', {}) || {};
+  const p = all[c] || {};
+  if (v == null || v === '') delete p[k]; else p[k] = v;
+  if (Object.keys(p).length) all[c] = p; else delete all[c];
+  try { LS.set('chatPrefs', all); } catch (_) { toast('Too big to keep in this browser'); return; }
+  if (state.current === c) applyChatPrefs();
+}
+function applyChatPrefs() {
+  const el = document.getElementById('messages'); if (!el) return;
+  const p = state.current ? chatPrefs(state.current) : {};
+  const set = (k, v) => { if (v) el.style.setProperty(k, v); else el.style.removeProperty(k); };
+  set('--recv', p.recv); set('--msg-text', p.text);
+  el.style.backgroundColor = p.bg || '';
+  el.style.backgroundImage = p.img ? `linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.25)), url("${p.img}")` : '';
+  el.style.backgroundSize = p.img ? 'cover' : '';
+  el.style.backgroundPosition = p.img ? 'center' : '';
+  el.style.backgroundAttachment = p.img ? 'local' : '';
+  el.style.fontFamily = p.font || '';
+}
+function openChatSettings(c) {
+  if (!c) return;
+  const p = chatPrefs(c), safe = jsAttr(c);
+  const fontOpts = CHAT_FONTS.map(([v, n]) => `<option value="${esc(v)}" ${(p.font || '') === v ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  showModal(`
+    <div class="ss-header">
+      <h2>Chat settings: ${esc(chatTitle(c))}</h2>
+      <button class="close-x" onclick="closeModal()" type="button" aria-label="Close">${ic('close')}</button>
+    </div>
+    <div class="ss-body"><div class="ss-section">
+      <div class="ss-hint" style="margin:0 0 8px">For this chat on this browser. Your phone keeps its own (chat settings in the app).</div>
+      <div class="ss-row"><div class="grow">Their bubble color</div>
+        <input type="color" value="${p.recv || '#2A2A32'}" onchange="setChatPref(${safe}, 'recv', this.value)">
+        <button class="btn" type="button" onclick="setChatPref(${safe}, 'recv', null); openChatSettings(${safe})">Reset</button></div>
+      <div class="ss-row"><div class="grow">Text color</div>
+        <input type="color" value="${p.text || '#EDE6D6'}" onchange="setChatPref(${safe}, 'text', this.value)">
+        <button class="btn" type="button" onclick="setChatPref(${safe}, 'text', null); openChatSettings(${safe})">Reset</button></div>
+      <div class="ss-row"><div class="grow">Background color</div>
+        <input type="color" value="${p.bg || '#111114'}" onchange="setChatPref(${safe}, 'bg', this.value)">
+        <button class="btn" type="button" onclick="setChatPref(${safe}, 'bg', null); openChatSettings(${safe})">Reset</button></div>
+      <div class="ss-row"><div class="grow">Background picture${p.img ? ' (set)' : ''}</div>
+        <button class="btn" type="button" onclick="pickChatBg(${safe})">Choose</button>
+        ${p.img ? `<button class="btn" type="button" onclick="setChatPref(${safe}, 'img', null); openChatSettings(${safe})">Clear</button>` : ''}</div>
+      <div class="ss-row"><div class="grow">Message font</div>
+        <select onchange="setChatPref(${safe}, 'font', this.value)">${fontOpts}</select></div>
+      <div class="ss-row"><div class="grow">Notifications</div>
+        <button class="btn" type="button" onclick="toggleMuteChat(${safe}); openChatSettings(${safe})">${state.mutes[c] ? 'Unmute' : 'Mute'}</button></div>
+      ${isNotes(c) ? '' : `<div class="ss-row"><div class="grow">Chat lock${ChatLocksW.locked(c) ? ' (on)' : ''}</div>
+        <button class="btn" type="button" onclick="ChatLocksW.configure(${safe})">${ChatLocksW.locked(c) ? 'Change' : 'Lock this chat'}</button></div>`}
+      ${isGroup(c) || isNotes(c) ? '' : `<div class="ss-row"><div class="grow">Nickname${state.nicknames[c] ? ': ' + esc(state.nicknames[c]) : ''}</div>
+        <button class="btn" type="button" onclick="openNicknameEditor(${safe})">Change</button></div>`}
+      <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <button class="btn" type="button" onclick="resetChatPrefs(${safe})">Reset this chat's look</button></div>
+    </div></div>`, { sheet: true });
+}
+function resetChatPrefs(c) {
+  const all = LS.get('chatPrefs', {}) || {}; delete all[c]; LS.set('chatPrefs', all);
+  if (state.current === c) applyChatPrefs();
+  openChatSettings(c);
+}
+function toggleMuteChat(c) {
+  if (state.mutes[c]) delete state.mutes[c]; else state.mutes[c] = true;
+  LS.set('mutes', state.mutes);
+  renderContacts();
+}
+/** A picture for this chat's background: scaled down so it fits in the browser's storage. */
+function pickChatBg(c) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      let data = cv.toDataURL('image/jpeg', 0.8);
+      if (data.length > 1500000) data = cv.toDataURL('image/jpeg', 0.6);
+      setChatPref(c, 'img', data);
+      openChatSettings(c);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast("Couldn't open that picture"); };
+    img.src = url;
+  };
+  inp.click();
 }
 
 function exportChat(c) {
@@ -7635,6 +7855,16 @@ function openFriendProfile(username) {
   const dn = displayName(username);
   const status = lastSeenText(username);
   const safe = jsAttr(username);
+  const self = username === state.me;
+  const actions = self
+    ? `<button class="btn primary" type="button" onclick="closeModal(); openProfileModal()">Edit my profile</button>
+          <button class="btn" type="button" onclick="closeModal()">Close</button>`
+    : `<button class="btn" type="button" onclick="openNicknameEditor(${safe})">Set nickname</button>
+          <button class="btn primary" type="button" onclick="openChat(${safe}); closeModal()">Message</button>
+          <button class="btn" type="button" onclick="startVoiceCall(${safe}, true)">Call</button>
+          <button class="btn" type="button" onclick="startVideoCall(${safe}, true)">Video call</button>
+          <button class="btn" type="button" onclick="openChatSettings(${safe})">Chat settings</button>
+          <button class="btn" type="button" onclick="closeModal()">Close</button>`;
   showModal(`
     <div class="ss-header">
       <h2>Profile</h2>
@@ -7653,11 +7883,7 @@ function openFriendProfile(username) {
           </div>
         </div>
         <div class="fp-actions">
-          <button class="btn" type="button" onclick="openNicknameEditor(${safe})">Set nickname</button>
-          <button class="btn primary" type="button" onclick="openChat(${safe}); closeModal()">Message</button>
-          <button class="btn" type="button" onclick="startVoiceCall(${safe}, true)">Call</button>
-          <button class="btn" type="button" onclick="startVideoCall(${safe}, true)">Video call</button>
-          <button class="btn" type="button" onclick="closeModal()">Close</button>
+          ${actions}
         </div>
       </div>
     </div>`, { sheet: true });
