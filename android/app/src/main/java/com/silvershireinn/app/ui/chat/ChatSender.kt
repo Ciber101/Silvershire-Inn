@@ -283,11 +283,15 @@ object ChatSender {
         }
     }
 
-    /** Send now; if the socket is down, force a reconnect and keep trying for ~4 s. */
+    /**
+     * Send now; if not signed in yet, wait for it (~8 s). Only a connection that is down gets a
+     * new attempt: forcing one while a sign in was under way cancelled it, again and again on a
+     * slow mobile line, and messages sat unsent for hours.
+     */
     suspend fun sendWithRetry(send: () -> Boolean): Boolean {
         if (send()) return true
-        WebSocketManager.reconnectNow(force = true)
-        repeat(12) {
+        if (WebSocketManager.state.value == WebSocketManager.ConnectionState.Disconnected) WebSocketManager.reconnectNow()
+        repeat(24) {
             delay(350)
             if (send()) return true
         }

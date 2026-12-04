@@ -205,6 +205,9 @@ object WebSocketManager {
     }
 
     fun sendPrivateMessage(from: String, to: String, payload: String, messageId: String, timestamp: String): Boolean {
+        // Before the server confirmed the sign in it drops messages without a word: say "not
+        // sent" so it is sent again once signed in, instead of waiting minutes for an ack.
+        if (!isAuthenticated) return false
         val json = JSONObject().apply {
             put("type", "private_message")
             put("from", from)
@@ -217,6 +220,7 @@ object WebSocketManager {
     }
 
     fun sendGroupMessage(groupId: String, payload: String, messageId: String, timestamp: String): Boolean {
+        if (!isAuthenticated) return false
         val json = JSONObject().apply {
             put("type", "group_message")
             put("groupId", groupId)
@@ -393,6 +397,25 @@ object WebSocketManager {
      * Reconnect immediately. Pass [force]=true when a send just failed so we do not
      * no-op on a stale Connected state (zombie socket) — that was causing ~30s send lag.
      */
+    /**
+     * The server offered its secure (https) address while we use plain http: move to it, once
+     * it answers as the same server. Mobile networks often break plain-http WebSockets.
+     */
+    fun moveTo(url: String) {
+        val p = lastConnectParams ?: return
+        if (p.serverUrl == url) return
+        lastConnectParams = p.copy(serverUrl = url)
+        reconnectNow(force = true)
+    }
+
+    /** Quick check that [url] reaches the server with [serverId] (background thread). */
+    fun sameServer(url: String, serverId: String): Boolean = try {
+        val req = Request.Builder().url(url.trimEnd('/') + "/api/server-id").build()
+        okClient.newBuilder().callTimeout(8, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+            r.isSuccessful && (try { JSONObject(r.body?.string() ?: "").optString("id") } catch (_: Exception) { "" }) == serverId
+        }
+    } catch (_: Exception) { false }
+
     fun reconnectNow(force: Boolean = false) {
         val params = lastConnectParams ?: return
         if (!force && _state.value == ConnectionState.Connected) return

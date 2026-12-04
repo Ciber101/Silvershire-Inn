@@ -214,6 +214,9 @@ class WebSocketService : Service() {
         }
     }
 
+    @Volatile private var movedToSecure = false
+    @Volatile private var lastNetworkSwitchAt = 0L
+
     /** Reconnect immediately when the network becomes available (no waiting for backoff). */
     private fun registerNetworkCallback() {
         try {
@@ -225,10 +228,14 @@ class WebSocketService : Service() {
                     lastNetwork = network
                     if (WebSocketManager.state.value != WebSocketManager.ConnectionState.Connected) {
                         WebSocketManager.reconnectNow()
-                    } else if (prev != null && prev != network) {
+                    } else if (prev != null && prev != network &&
+                        System.currentTimeMillis() - lastNetworkSwitchAt > 20_000L) {
                         // Wi-Fi <-> mobile data switch: the old socket is dead but still looks
                         // connected until the next ping times out (up to a minute of silently
-                        // lost sends). Reconnect on the new network right away.
+                        // lost sends). Reconnect on the new network right away. At most every
+                        // 20 s: some phones / VPNs report a "new" network over and over, and each
+                        // one dropped a working connection.
+                        lastNetworkSwitchAt = System.currentTimeMillis()
                         WebSocketManager.reconnectNow(force = true)
                     }
                 }
@@ -443,6 +450,22 @@ class WebSocketService : Service() {
                 json.optJSONArray("savedFrames")?.let { a -> com.silvershireinn.app.utils.ProfileFrames.savedFrames = (0 until a.length()).map { a.optString(it) } }
                 // Server now knows who we are on THIS socket; sends are accepted from here on.
                 WebSocketManager.isAuthenticated = true
+                // Using the plain http://address:8080 and the server has a secure one: move to it
+                // (checked to be the same server first). Plain http dropped again and again on
+                // some mobile networks, holding messages back for hours.
+                val preferred = json.optString("preferredUrl", "")
+                val sid = json.optString("serverId", "")
+                if (preferred.startsWith("https://") && sid.isNotBlank() && !movedToSecure &&
+                    PreferenceManager.serverUrl.trim().startsWith("http://", ignoreCase = true)) {
+                    movedToSecure = true
+                    scope.launch {
+                        if (WebSocketManager.sameServer(preferred, sid)) {
+                            PreferenceManager.serverUrl = preferred
+                            android.util.Log.i("WebSocketService", "moved to the secure address")
+                            WebSocketManager.moveTo(preferred)
+                        }
+                    }
+                }
                 // Friends / group members who are panic-locked right now: their chats stay closed here.
                 json.optJSONArray("lockedPeers")?.let { arr ->
                     com.silvershireinn.app.utils.PeerLocks.setAll((0 until arr.length()).map { arr.optString(it) })

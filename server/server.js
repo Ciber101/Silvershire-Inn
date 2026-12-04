@@ -155,8 +155,8 @@ const BRANDING_DIR    = path.join(DATA_DIR, 'branding');
 const APP_VERSION     = {
   // Raise versionCode / versionName together with android/app/build.gradle.kts for every update
   // you publish; notes = what people see in the "Silvershire Updates" chat.
-  versionCode: 42,
-  versionName: '1.0.41',
+  versionCode: 43,
+  versionName: '1.0.42',
   notes: '- Borders: dragons curve smoothly around square and diamond pictures, wings stay on the body\n- Web: pictures with borders shrink to fit their space, profile sheet opens at its final size, picture and shape stay in sync with the phone'
 };
 const UPDATES_USER    = 'Silvershire Updates';
@@ -377,11 +377,24 @@ function learnPublicOrigin(req) {
     const proto = String(req.headers['x-forwarded-proto'] || (req.socket && req.socket.encrypted ? 'https' : 'http')).split(',')[0].trim().toLowerCase() === 'https' ? 'https' : 'http';
     const origin = proto + '://' + host.toLowerCase();
     if (origin === learnedOrigin) return;
+    // A secure (https) address is kept: a phone still on the old http://IP:8080 address used
+    // to flip the invite link back and forth on every sign in.
+    if (proto === 'http' && /^https:/.test(learnedOrigin || '')) return;
     learnedOrigin = origin;
     fs.writeFileSync(PUBLIC_ORIGIN_FILE, JSON.stringify({ origin, learned: new Date().toISOString() }));
     console.log('[SHARE] Public address: ' + origin);
   } catch (_) {}
 }
+/** The secure address phones should use instead of plain http (null when there is none). */
+function secureOrigin() { const o = publicOrigin(); return /^https:\/\//i.test(o || '') ? o : null; }
+/** Random id of this server (not secret): lets a phone check a new address reaches the same server. */
+const SERVER_ID_FILE = path.join(__dirname, 'data', 'server-id.json');
+const SERVER_ID = (() => {
+  try { const j = JSON.parse(fs.readFileSync(SERVER_ID_FILE, 'utf8')); if (j && j.id) return String(j.id); } catch (_) {}
+  const id = crypto.randomBytes(12).toString('hex');
+  try { fs.mkdirSync(path.dirname(SERVER_ID_FILE), { recursive: true }); fs.writeFileSync(SERVER_ID_FILE, JSON.stringify({ id })); } catch (_) {}
+  return id;
+})();
 function publicOrigin() {
   const cfg = String(_cfg.publicUrl || '').trim().replace(/\/+$/, '');
   return /^https?:\/\//i.test(cfg) ? cfg : learnedOrigin;
@@ -1853,6 +1866,9 @@ a.btn{display:inline-block;margin-top:18px;padding:14px 28px;background:#A8A9AD;
     return;
   }
 
+  // GET /api/server-id: which server this is (a phone checks the secure address before moving to it)
+  if (req.method === 'GET' && base === '/api/server-id') { jsonResponse(res, 200, { id: SERVER_ID }); return; }
+
   // ?? GET /api/link-preview?u=<link>  and  /api/link-preview/img?u=<picture>  (signed in) ??
   if (req.method === 'GET' && (base === '/api/link-preview' || base === '/api/link-preview/img')) {
     const auth = httpAuth(req, qs);
@@ -2341,7 +2357,7 @@ wss.on('connection', (ws, req) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   ws.publicHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0];
-  ws.upgradeReq = { headers: req.headers, socket: { encrypted: !!(req.socket && req.socket.encrypted) } };   // learned only after a real sign in
+  ws.upgradeReq = { headers: req.headers, socket: { encrypted: !!(req.socket && req.socket.encrypted), remoteAddress: (req.socket && req.socket.remoteAddress) || '' } };   // learned only after a real sign in
 
   if (AtRest.locked()) {
     try { ws.send(JSON.stringify({ type: 'error', code: 'server_locked', message: 'Server is locked' })); } catch (_) {}
@@ -2611,7 +2627,13 @@ wss.on('connection', (ws, req) => {
           users[username].appVersion = appVer; saveJSON(USERS_FILE, users);
         }
         if (ws.upgradeReq) learnPublicOrigin(ws.upgradeReq);
+        // Signed in over plain http from the internet: offer the secure address. Mobile networks
+        // often break plain-http WebSockets (connections dropping right after sign in).
+        const viaHttp = !!(ws.upgradeReq && !ws.upgradeReq.socket.encrypted &&
+          String(ws.upgradeReq.headers['x-forwarded-proto'] || '').toLowerCase() !== 'https');
+        const preferredUrl = viaHttp && !isLocalIp(clientIp(ws.upgradeReq)) ? secureOrigin() : null;
         send(ws, { type: 'login_ok', name: username, settings: users[username]?.settings || null, shareUrl: shareLink(),
+                   serverId: SERVER_ID, ...(preferredUrl ? { preferredUrl } : {}),
                    httpToken: mintHttpToken(username, ws.prevHttpToken),
           hasPic:    hasUserMedia(PROFILE_PICS_DIR, username),
           hasBanner: hasUserMedia(BANNER_PICS_DIR,  username),
