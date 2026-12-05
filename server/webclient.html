@@ -5975,7 +5975,17 @@ function watchFilePicker() {
   window.addEventListener('blur', onBlur, { once: true });
   setTimeout(() => {
     window.removeEventListener('blur', onBlur);
-    if (!opened && document.hasFocus()) toast("Your browser didn't open the file picker. Drag files into the chat or paste them (Ctrl+V) instead.");
+    if (!opened && document.hasFocus()) {
+      // e.g. Vivaldi's side web panels don't open file pickers: a normal tab does
+      showModal(`<button class="close-x" onclick="closeModal()" aria-label="Close">${ic('close')}</button>
+        <h2>The file picker didn't open</h2>
+        <p style="color:var(--text-dim);margin:8px 0 14px">Your browser blocked it here. This happens in browser side panels (like Vivaldi's web panels).
+        Open the web app in a normal tab to pick files, or drag files into the chat, or copy a file and paste it here (Ctrl+V).</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn" type="button" onclick="closeModal()">OK</button>
+          <button class="btn primary" type="button" onclick="closeModal(); window.open(location.href, '_blank')">Open in a new tab</button>
+        </div>`);
+    }
   }, 1500);
 }
 // "Send file" in the shared files: sends what is picked right away (the paperclip's drafts wait for Send)
