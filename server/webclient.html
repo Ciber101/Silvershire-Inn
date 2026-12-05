@@ -1631,7 +1631,7 @@
       <div id="emojiPanel"></div>
       <button id="scrollFab" onclick="scrollToBottom(true)" aria-label="Scroll to newest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-down"/></svg><span id="fabBadge"></span></button>
       <div id="filesDrawer">
-        <div class="fd-head">Shared files<div style="flex:1"></div><label class="btn fd-send" for="fdFileInput" role="button" tabindex="0" onclick="watchFilePicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">Send file</label><input type="file" id="fdFileInput" class="vh-file" multiple><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
+        <div class="fd-head">Shared files<div style="flex:1"></div><button type="button" class="btn fd-send" onclick="sendFilePick()">Send file</button><input type="file" id="fdFileInput" class="vh-file" multiple><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
         <div class="fd-tabs" id="fdTabs">
           <button type="button" data-tab="media" onclick="setFilesTab('media')">Media</button>
           <button type="button" data-tab="files" onclick="setFilesTab('files')">Files</button>
@@ -5969,33 +5969,58 @@ inMsg.addEventListener('input', (e) => {
 });
 
 /** Some browsers (or a browser side panel) refuse to open the file picker: say how else to send. */
+function filePickerBlocked() {
+  // e.g. Vivaldi's side web panels: a normal tab or a small window of its own works
+  showModal(`<button class="close-x" onclick="closeModal()" aria-label="Close">${ic('close')}</button>
+    <h2>The file picker didn't open</h2>
+    <p style="color:var(--text-dim);margin:8px 0 14px">Your browser blocked it here. This happens in browser side panels (like Vivaldi's web panels).
+    Drag files into the chat or copy a file and paste it here (Ctrl+V), or open the web app where the picker works:</p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+      <button class="btn" type="button" onclick="closeModal()">OK</button>
+      <button class="btn" type="button" onclick="closeModal(); window.open(location.href, '_blank')">New tab</button>
+      <button class="btn primary" type="button" onclick="closeModal(); window.open(location.href, 'silvershire_small', 'popup=yes,width=440,height=820')">Small window</button>
+    </div>`);
+}
 function watchFilePicker() {
   let opened = false;
   const onBlur = () => { opened = true; };
   window.addEventListener('blur', onBlur, { once: true });
   setTimeout(() => {
     window.removeEventListener('blur', onBlur);
-    if (!opened && document.hasFocus()) {
-      // e.g. Vivaldi's side web panels don't open file pickers: a normal tab does
-      showModal(`<button class="close-x" onclick="closeModal()" aria-label="Close">${ic('close')}</button>
-        <h2>The file picker didn't open</h2>
-        <p style="color:var(--text-dim);margin:8px 0 14px">Your browser blocked it here. This happens in browser side panels (like Vivaldi's web panels).
-        Open the web app in a normal tab to pick files, or drag files into the chat, or copy a file and paste it here (Ctrl+V).</p>
-        <div style="display:flex;justify-content:flex-end;gap:8px">
-          <button class="btn" type="button" onclick="closeModal()">OK</button>
-          <button class="btn primary" type="button" onclick="closeModal(); window.open(location.href, '_blank')">Open in a new tab</button>
-        </div>`);
-    }
+    if (!opened && document.hasFocus()) filePickerBlocked();
   }, 1500);
+}
+/** "Send file": the browser's newer file picker first (it opens in some places the old one
+ *  doesn't), then the classic one; whatever is picked is sent right away. */
+async function sendFilePick() {
+  if (!window.showOpenFilePicker) { document.getElementById('fdFileInput').click(); watchFilePicker(); return; }
+  let opened = false; const onBlur = () => { opened = true; };
+  window.addEventListener('blur', onBlur, { once: true });
+  const t0 = Date.now();
+  const timer = setTimeout(() => { window.removeEventListener('blur', onBlur); if (!opened && document.hasFocus()) filePickerBlocked(); }, 1500);
+  try {
+    const hs = await window.showOpenFilePicker({ multiple: true });
+    clearTimeout(timer); window.removeEventListener('blur', onBlur);
+    const files = await Promise.all(hs.map(h => h.getFile()));
+    sendPickedFiles(files);
+  } catch (e) {
+    clearTimeout(timer); window.removeEventListener('blur', onBlur);
+    // cancelled by the person: nothing to do. Refused at once (no dialog ever showed): blocked.
+    if (e && e.name === 'AbortError' && (opened || Date.now() - t0 > 600)) return;
+    filePickerBlocked();
+  }
+}
+function sendPickedFiles(files) {
+  if (!files || !files.length || !state.current) return;
+  document.getElementById('filesDrawer').classList.remove('visible');
+  uploadFiles(files);
+  toast(files.length === 1 ? 'Sending ' + files[0].name : 'Sending ' + files.length + ' files');
 }
 // "Send file" in the shared files: sends what is picked right away (the paperclip's drafts wait for Send)
 document.getElementById('fdFileInput').addEventListener('change', (e) => {
   const files = [...(e.target.files || [])];
   e.target.value = '';
-  if (!files.length || !state.current) return;
-  document.getElementById('filesDrawer').classList.remove('visible');
-  uploadFiles(files);
-  toast(files.length === 1 ? 'Sending ' + files[0].name : 'Sending ' + files.length + ' files');
+  sendPickedFiles(files);
 });
 document.getElementById('fileInput').addEventListener('change', (e) => {
   document.getElementById('filesDrawer').classList.remove('visible');   // picked from the shared files: show the draft
