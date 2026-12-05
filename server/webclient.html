@@ -1232,6 +1232,9 @@
     color:var(--gold); font-weight:600;
   }
   #filesDrawer .fd-list { flex:1; overflow-y:auto; padding:6px; }
+  /* file pickers: opened by their label (the browser's own way, no script needed) */
+  .vh-file { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; clip:rect(0 0 0 0); pointer-events:none; }
+  #filesDrawer .fd-head label.fd-send { display:inline-flex; align-items:center; cursor:pointer; user-select:none; }
   #filesDrawer .fd-head .fd-send { padding:5px 12px; font-size:12.5px; margin-right:4px; color:var(--gold); }
   #filesDrawer .fd-tabs { display:flex; border-bottom:1px solid var(--border); padding:0 6px; flex:0 0 auto; }
   #filesDrawer .fd-tabs button { flex:1; background:none; border:none; border-bottom:2px solid transparent; color:var(--text-dim);
@@ -1620,7 +1623,7 @@
         <button class="iconbtn" id="btnAttach" onclick="openFilesDrawer()" title="Shared files and send a file" aria-label="Shared files and send a file"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-attach"/></svg></button>
         <button class="iconbtn" onclick="openCamera()" title="Camera" aria-label="Camera"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-camera"/></svg></button>
         <button class="iconbtn" onclick="toggleEmoji()" title="Emoji" aria-label="Emoji"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-smile"/></svg></button>
-        <input type="file" id="fileInput" hidden multiple>
+        <input type="file" id="fileInput" class="vh-file" multiple>
         <textarea id="inMsg" rows="1" placeholder="Send a message..."></textarea>
         <button class="iconbtn" id="btnMic" title="Voice message" aria-label="Voice message"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></button>
         <button id="btnSend" onclick="sendCurrentMessage()" title="Send" aria-label="Send"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></button>
@@ -1628,7 +1631,7 @@
       <div id="emojiPanel"></div>
       <button id="scrollFab" onclick="scrollToBottom(true)" aria-label="Scroll to newest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-down"/></svg><span id="fabBadge"></span></button>
       <div id="filesDrawer">
-        <div class="fd-head">Shared files<div style="flex:1"></div><button type="button" class="btn fd-send" onclick="document.getElementById('fdFileInput').click()">Send file</button><input type="file" id="fdFileInput" hidden multiple><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
+        <div class="fd-head">Shared files<div style="flex:1"></div><label class="btn fd-send" for="fdFileInput" role="button" tabindex="0" onclick="watchFilePicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">Send file</label><input type="file" id="fdFileInput" class="vh-file" multiple><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
         <div class="fd-tabs" id="fdTabs">
           <button type="button" data-tab="media" onclick="setFilesTab('media')">Media</button>
           <button type="button" data-tab="files" onclick="setFilesTab('files')">Files</button>
@@ -5965,6 +5968,16 @@ inMsg.addEventListener('input', (e) => {
   inMsg.style.height = Math.min(inMsg.scrollHeight, 130) + 'px';
 });
 
+/** Some browsers (or a browser side panel) refuse to open the file picker: say how else to send. */
+function watchFilePicker() {
+  let opened = false;
+  const onBlur = () => { opened = true; };
+  window.addEventListener('blur', onBlur, { once: true });
+  setTimeout(() => {
+    window.removeEventListener('blur', onBlur);
+    if (!opened && document.hasFocus()) toast("Your browser didn't open the file picker. Drag files into the chat or paste them (Ctrl+V) instead.");
+  }, 1500);
+}
 // "Send file" in the shared files: sends what is picked right away (the paperclip's drafts wait for Send)
 document.getElementById('fdFileInput').addEventListener('change', (e) => {
   const files = [...(e.target.files || [])];
