@@ -133,7 +133,19 @@ const PORT             = 8080;
 const ADMIN_PORT       = 8081;                       // admin GUI runs on this port
 const MAX_FAILED_AUTHS = 10;
 const BAN_DURATION_MS  = 24 * 60 * 60 * 1000;       // 24 hours
-const MAX_MESSAGE_HISTORY = 200;
+// Kept per chat (was 200: older voice messages and files vanished from the web app and new
+// devices). A first load gets the newest HISTORY_PAGE; older ones come in pages on request.
+const MAX_MESSAGE_HISTORY = 5000;
+const HISTORY_PAGE = 300;
+/** Newest [limit] messages before [before] (ISO time) of a chat history, and whether there are more. */
+function historyPage(all, before, limit) {
+  const n = Math.min(1000, Math.max(20, Math.floor(Number(limit)) || HISTORY_PAGE));
+  let end = all.length;
+  const bMs = before ? Date.parse(before) : NaN;
+  if (!isNaN(bMs)) { const k = all.findIndex(m => (Date.parse(m.timestamp) || 0) >= bMs); if (k >= 0) end = k; }
+  const start = Math.max(0, end - n);
+  return { messages: all.slice(start, end), hasMore: start > 0 };
+}
 const DATA_DIR         = path.join(__dirname, 'data');
 // No server-side upload size limit -------- client enforces a 5-minute timeout instead
 // ============================================================
@@ -155,8 +167,8 @@ const BRANDING_DIR    = path.join(DATA_DIR, 'branding');
 const APP_VERSION     = {
   // Raise versionCode / versionName together with android/app/build.gradle.kts for every update
   // you publish; notes = what people see in the "Silvershire Updates" chat.
-  versionCode: 46,
-  versionName: '1.0.45',
+  versionCode: 47,
+  versionName: '1.0.46',
   notes: '- Borders: dragons curve smoothly around square and diamond pictures, wings stay on the body\n- Web: pictures with borders shrink to fit their space, profile sheet opens at its final size, picture and shape stay in sync with the phone'
 };
 const UPDATES_USER    = 'Silvershire Updates';
@@ -3003,10 +3015,12 @@ wss.on('connection', (ws, req) => {
         // The other person panic-locked: this chat stays closed until they unlock.
         if (panicLocked(to)) { send(ws, { type: 'history_response', with: to, messages: [], peerLocked: true }); break; }
         const all = loadHistory(username, to);
+        const page = isNaN(sinceMs) ? historyPage(all, msg.before, msg.limit) : null;
         send(ws, {
           type: 'history_response',
           with: to,
-          messages: isNaN(sinceMs) ? all : all.filter(m => (Date.parse(m.timestamp) || 0) > sinceMs),
+          messages: page ? page.messages : all.filter(m => (Date.parse(m.timestamp) || 0) > sinceMs),
+          ...(page ? { hasMore: page.hasMore, older: !!msg.before } : {}),
           ...(isNaN(sinceMs) ? {} : { reactionUpdates: reactionUpdatesSince(all, sinceMs) }),
           ...peerReceiptSnapshot(username, to)
         });
@@ -3306,8 +3320,10 @@ wss.on('connection', (ws, req) => {
         const gSince = msg.since ? Date.parse(msg.since) : NaN;
         // Messages from panic-locked members are held back until they unlock.
         const gAll = loadGroupHistory(groupId).filter(m => !panicLocked(m.from));
+        const gPage = isNaN(gSince) ? historyPage(gAll, msg.before, msg.limit) : null;
         send(ws, { type: 'group_history_response', groupId,
-                   messages: isNaN(gSince) ? gAll : gAll.filter(m => (Date.parse(m.timestamp) || 0) > gSince),
+                   messages: gPage ? gPage.messages : gAll.filter(m => (Date.parse(m.timestamp) || 0) > gSince),
+                   ...(gPage ? { hasMore: gPage.hasMore, older: !!msg.before } : {}),
                    ...(isNaN(gSince) ? {} : { reactionUpdates: reactionUpdatesSince(gAll, gSince) }) });
         break;
       }

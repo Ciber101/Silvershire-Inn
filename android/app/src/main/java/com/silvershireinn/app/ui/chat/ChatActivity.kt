@@ -626,8 +626,6 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
         }
 
         binding.btnAttach.setOnClickListener { HapticUtil.vibrate(this); openSharedFiles() }
-        // Folder at the top (like the web app): this chat's photos, videos and files
-        binding.btnSharedFiles.setOnClickListener { HapticUtil.vibrate(this); openSharedFiles() }
 
         binding.btnCamera.setOnClickListener { HapticUtil.vibrate(this); showCameraChooser() }
 

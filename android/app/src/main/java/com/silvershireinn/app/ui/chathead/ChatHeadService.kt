@@ -2127,8 +2127,6 @@ class ChatHeadService : Service() {
             }
         }
         view.findViewById<ImageButton>(R.id.btnOverlayAttach).setOnClickListener(toggleFiles)
-        // Folder at the top (like the app and the web app)
-        view.findViewById<ImageButton?>(R.id.btnOverlayFiles)?.setOnClickListener(toggleFiles)
         // Camera: show the 3-option chooser as a TYPE_APPLICATION_OVERLAY dialog so it appears
         // above the overlay window (regular Activity dialogs sit behind overlay windows).
         view.findViewById<ImageButton>(R.id.btnOverlayCamera).setOnClickListener {

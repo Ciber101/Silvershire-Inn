@@ -162,16 +162,6 @@
             android:padding="10dp"/>
 
         <ImageButton
-            android:id="@+id/btnOverlayFiles"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:src="@drawable/ic_folder"
-            android:tint="@color/color_gold"
-            android:background="@android:color/transparent"
-            android:contentDescription="Shared photos and files"
-            android:padding="10dp"/>
-
-        <ImageButton
             android:id="@+id/btnOverlaySettings"
             android:layout_width="40dp"
             android:layout_height="40dp"

@@ -1232,6 +1232,7 @@
     color:var(--gold); font-weight:600;
   }
   #filesDrawer .fd-list { flex:1; overflow-y:auto; padding:6px; }
+  #filesDrawer .fd-head .fd-send { padding:5px 12px; font-size:12.5px; margin-right:4px; color:var(--gold); }
   #filesDrawer .fd-tabs { display:flex; border-bottom:1px solid var(--border); padding:0 6px; flex:0 0 auto; }
   #filesDrawer .fd-tabs button { flex:1; background:none; border:none; border-bottom:2px solid transparent; color:var(--text-dim);
     padding:10px 4px 8px; font-size:13px; cursor:pointer; }
@@ -1616,7 +1617,7 @@
       </div>
       <div id="draftStrip" style="display:none"></div>
       <div id="inputRow">
-        <button class="iconbtn" id="btnAttach" onclick="document.getElementById('fileInput').click()" title="Attach file" aria-label="Attach file"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-attach"/></svg></button>
+        <button class="iconbtn" id="btnAttach" onclick="openFilesDrawer()" title="Shared files and send a file" aria-label="Shared files and send a file"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-attach"/></svg></button>
         <button class="iconbtn" onclick="openCamera()" title="Camera" aria-label="Camera"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-camera"/></svg></button>
         <button class="iconbtn" onclick="toggleEmoji()" title="Emoji" aria-label="Emoji"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-smile"/></svg></button>
         <input type="file" id="fileInput" hidden multiple>
@@ -1627,7 +1628,7 @@
       <div id="emojiPanel"></div>
       <button id="scrollFab" onclick="scrollToBottom(true)" aria-label="Scroll to newest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-down"/></svg><span id="fabBadge"></span></button>
       <div id="filesDrawer">
-        <div class="fd-head">Shared files<div style="flex:1"></div><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
+        <div class="fd-head">Shared files<div style="flex:1"></div><button type="button" class="btn fd-send" onclick="document.getElementById('fileInput').click()">Send file</button><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
         <div class="fd-tabs" id="fdTabs">
           <button type="button" data-tab="media" onclick="setFilesTab('media')">Media</button>
           <button type="button" data-tab="files" onclick="setFilesTab('files')">Files</button>
@@ -1891,6 +1892,8 @@ const state = {
   typing: {},                  // username -> bool
   replyTo: null,
   histRequested: {},
+  histMore: {},                // chat -> the server has older messages than the ones here
+  histLoading: {},             // chat -> an older page is on its way
   scrolledOnce: {},            // username -> bool (auto-scroll done for this chat open)
   fabUnread: 0,                // new msgs while scrolled up (badge on scroll arrow)
   serverHost: null,            // "host:port" - from the Server Address field (needed when
@@ -3334,7 +3337,7 @@ async function handleServerMessage(msg) {
       }
       for (const u of (msg.reactionUpdates || [])) await applyReactionsMap(other, u.messageId, u.reactions || null);
       applyPeerReceipts(other, msg);
-      if (state.current === other) renderMessages();
+      afterHistoryPage(other, msg);
       renderContacts();
       break;
     }
@@ -3554,7 +3557,7 @@ async function handleServerMessage(msg) {
         await applyReactionsMap(msg.groupId, h.messageId, h.reactions || null);
       }
       for (const u of (msg.reactionUpdates || [])) await applyReactionsMap(msg.groupId, u.messageId, u.reactions || null);
-      if (state.current === msg.groupId) renderMessages();
+      afterHistoryPage(msg.groupId, msg);
       renderContacts();
       break;
     }
@@ -4094,7 +4097,7 @@ function logout(reason) {
   state.me = null; state.current = null; state.mediaToken = null; state.httpToken = null;
   state.serverPass = null;
   state.msgs = {}; state.contacts = []; state.unread = {};
-  state.histRequested = {}; state.scrolledOnce = {}; state.typing = {};
+  state.histRequested = {}; state.histMore = {}; state.histLoading = {}; state.scrolledOnce = {}; state.typing = {};
   state.pendingReqs = []; state.online = {}; state.replyTo = null;
   outbox.clear();
   Crypto.peerKeys = {};
@@ -5018,8 +5021,8 @@ function openChat(c) {
   applyChatPrefs();
   if (!state.histRequested[c]) {
     state.histRequested[c] = true;
-    if (isGroup(c)) wsSend({ type: 'group_history_request', groupId: c });
-    else            wsSend({ type: 'history_request', to: c });
+    if (isGroup(c)) wsSend({ type: 'group_history_request', groupId: c, limit: 300 });
+    else            wsSend({ type: 'history_request', to: c, limit: 300 });
   }
   if (isGroup(c)) wsSend({ type: 'group_keys_request', groupId: c });
   renderMessages();
@@ -5446,6 +5449,7 @@ let _userScrollAt = 0;
   document.getElementById('messages').addEventListener(ev, () => { _userScrollAt = Date.now(); }, { passive: true }));
 document.getElementById('messages').addEventListener('scroll', function () {
   const dist = this.scrollHeight - this.scrollTop - this.clientHeight;
+  if (this.scrollTop < 60 && state.current && state.histMore[state.current]) loadOlder(state.current);   // older messages
   if (dist < 4) _stickBottom = true;
   // Only the person scrolling up lets go of the bottom (wheel, touch, keys, the scrollbar); the
   // page shifting by itself (pictures loading, a bar showing, the tab coming back) doesn't
@@ -5963,6 +5967,7 @@ inMsg.addEventListener('input', (e) => {
 });
 
 document.getElementById('fileInput').addEventListener('change', (e) => {
+  document.getElementById('filesDrawer').classList.remove('visible');   // picked from the shared files: show the draft
   handleIncomingFiles([...e.target.files]); e.target.value = '';
 });
 
@@ -7285,6 +7290,32 @@ async function doForward(target) {
 /* ═══════════════════════════════════════════════════════════════
    SHARED FILES DRAWER
    ═══════════════════════════════════════════════════════════════ */
+/* Chat history comes in pages (newest 300 first); older ones load when scrolling to the top
+   or from "Load older" in the shared files. */
+function afterHistoryPage(c, msg) {
+  if (msg.hasMore !== undefined) state.histMore[c] = !!msg.hasMore;
+  if (msg.older) state.histLoading[c] = false;
+  if (state.current === c) {
+    const cont = document.getElementById('messages');
+    if (msg.older && cont) {
+      const h = cont.scrollHeight, top = cont.scrollTop;
+      renderMessages();
+      cont.scrollTop = top + (cont.scrollHeight - h);     // stay on the same message
+    } else renderMessages();
+    if (document.getElementById('filesDrawer')?.classList.contains('visible')) renderFilesDrawer();
+  }
+}
+function loadOlder(c) {
+  if (!c || !state.histMore[c] || state.histLoading[c]) return false;
+  const oldest = (state.msgs[c] || []).find(m => m.ts && !m.pending);
+  if (!oldest) return false;
+  state.histLoading[c] = true;
+  setTimeout(() => { state.histLoading[c] = false; }, 15000);
+  const before = new Date(oldest.ts).toISOString();
+  return wsSend(isGroup(c) ? { type: 'group_history_request', groupId: c, before, limit: 300 }
+                           : { type: 'history_request', to: c, before, limit: 300 });
+}
+
 /* Shared files (like the phone): Media (a grid of pictures), Files, Voice (play them right
    here) and All. Built from this chat's messages: encrypted files are only "file" on the
    server, and the keys to open them are in the messages. */
@@ -7294,6 +7325,12 @@ function toggleFilesDrawer() {
   d.classList.toggle('visible');
   if (!d.classList.contains('visible') || !state.current) { try { _voiceAudio && _fdOwnsVoice() && _voiceAudio.pause(); } catch (_) {} return; }
   renderFilesDrawer();
+}
+/** The paperclip (like the phone): this chat's shared files, with "Send file" at the top. */
+function openFilesDrawer() {
+  const d = document.getElementById('filesDrawer');
+  if (d.classList.contains('visible')) { d.classList.remove('visible'); return; }
+  toggleFilesDrawer();
 }
 function _fdOwnsVoice() { return !!(_voiceWrap && _voiceWrap.closest && _voiceWrap.closest('#filesDrawer')); }
 function setFilesTab(t) { _fdTab = t; renderFilesDrawer(); }
@@ -7344,6 +7381,7 @@ function renderFilesDrawer() {
   else if (_fdTab === 'voice') html = voice.length ? voice.map(voiceHtml).join('') : empty('No voice messages yet');
   else if (_fdTab === 'files') html = files.length ? files.map(fileHtml).join('') : empty('No files yet');
   else html = all.length ? all.map(m => kind(m) === 'voice' ? voiceHtml(m) : fileHtml(m)).join('') : empty('Nothing shared in this chat yet');
+  if (state.histMore[conv]) html += `<div style="padding:10px;text-align:center"><button type="button" class="btn" onclick="this.disabled=true; this.textContent='Loading...'; loadOlder(${jsAttr(conv)})">Load older messages</button></div>`;
   list.innerHTML = html;
   list.querySelectorAll('[data-enc-dl]').forEach(a => a.onclick = (e) => {
     e.preventDefault(); const att = MediaE2E.atts.get(a.dataset.encDl); if (att) MediaE2E.download(att);
