@@ -1315,7 +1315,8 @@
     width:120px;height:64px;border-radius:10px;border:1px solid var(--border);
     background:rgba(255,255,255,.06);display:flex;align-items:center;gap:8px;padding:0 10px;box-sizing:border-box
   }
-  #draftStrip .draft-item .draft-file .draft-icon{font-size:22px;flex:0 0 auto}
+  #draftStrip .draft-item .draft-file .draft-icon{font-size:22px;flex:0 0 auto;color:var(--gold);display:flex}
+  #draftStrip .draft-item .draft-file .draft-icon .ic{width:22px;height:22px}
   #draftStrip .draft-item .draft-file .draft-name{
     font-size:11px;color:var(--text);overflow:hidden;text-overflow:ellipsis;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all;line-height:1.25
@@ -1627,7 +1628,7 @@
       <div id="emojiPanel"></div>
       <button id="scrollFab" onclick="scrollToBottom(true)" aria-label="Scroll to newest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-down"/></svg><span id="fabBadge"></span></button>
       <div id="filesDrawer">
-        <div class="fd-head">Shared files<div style="flex:1"></div><button type="button" class="btn fd-send" onclick="document.getElementById('fileInput').click()">Send file</button><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
+        <div class="fd-head">Shared files<div style="flex:1"></div><button type="button" class="btn fd-send" onclick="document.getElementById('fdFileInput').click()">Send file</button><input type="file" id="fdFileInput" hidden multiple><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
         <div class="fd-tabs" id="fdTabs">
           <button type="button" data-tab="media" onclick="setFilesTab('media')">Media</button>
           <button type="button" data-tab="files" onclick="setFilesTab('files')">Files</button>
@@ -5471,11 +5472,9 @@ function isImageFile(f) { return (f.type || '').startsWith('image/'); }
 function fileDraftIcon(f) {
   const t = (f.type || '').toLowerCase();
   const n = (f.name || '').toLowerCase();
-  if (t.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/.test(n)) return '[vid]';
-  if (t.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/.test(n)) return '[aud]';
-  if (t.includes('pdf') || n.endsWith('.pdf')) return '[pdf]';
-  if (t.includes('zip') || t.includes('rar') || /\.(zip|rar|7z|tar|gz)$/.test(n)) return '[zip]';
-  return '[file]';
+  if (t.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/.test(n)) return ic('film');
+  if (t.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/.test(n)) return ic('music');
+  return ic('file');
 }
 function escapeHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -5966,6 +5965,15 @@ inMsg.addEventListener('input', (e) => {
   inMsg.style.height = Math.min(inMsg.scrollHeight, 130) + 'px';
 });
 
+// "Send file" in the shared files: sends what is picked right away (the paperclip's drafts wait for Send)
+document.getElementById('fdFileInput').addEventListener('change', (e) => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length || !state.current) return;
+  document.getElementById('filesDrawer').classList.remove('visible');
+  uploadFiles(files);
+  toast(files.length === 1 ? 'Sending ' + files[0].name : 'Sending ' + files.length + ' files');
+});
 document.getElementById('fileInput').addEventListener('change', (e) => {
   document.getElementById('filesDrawer').classList.remove('visible');   // picked from the shared files: show the draft
   handleIncomingFiles([...e.target.files]); e.target.value = '';
