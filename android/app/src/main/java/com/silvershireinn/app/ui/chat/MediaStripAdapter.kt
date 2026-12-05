@@ -19,9 +19,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/** A square box (its height follows its width), for grid tiles. */
+class SquareFrame(ctx: android.content.Context) : FrameLayout(ctx) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = super.onMeasure(widthMeasureSpec, widthMeasureSpec)
+}
+
 /**
- * The chat's photos and videos as big pictures in a row you swipe sideways (shared files, app and
- * floating chat). A tap opens it in the viewer, where you can keep swiping through the rest.
+ * The chat's photos and videos as real pictures (shared files, app and floating chat): a grid
+ * that scrolls up and down. A tap opens it in the viewer, where you swipe left / right through
+ * the rest.
  */
 class MediaStripAdapter(
     private val onOpen: (SharedFileInfo) -> Unit
@@ -41,9 +47,9 @@ class MediaStripAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val ctx = parent.context
         val d = ctx.resources.displayMetrics.density
-        val size = (104 * d).toInt()
-        val box = FrameLayout(ctx).apply {
-            layoutParams = RecyclerView.LayoutParams(size, size).apply { marginEnd = (6 * d).toInt() }
+        val m = (3 * d).toInt()
+        val box = SquareFrame(ctx).apply {
+            layoutParams = RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT).apply { setMargins(m, m, m, m) }
             background = GradientDrawable().apply { cornerRadius = 12 * d; setColor(0xFF1C1C21.toInt()) }
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND

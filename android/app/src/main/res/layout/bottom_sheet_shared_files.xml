@@ -53,17 +53,6 @@
         android:layout_height="1dp"
         android:background="@color/color_divider" />
 
-    <!-- Photos and videos: big pictures in a row, swipe sideways; a tap opens the viewer -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvMediaStrip"
-        android:layout_width="match_parent"
-        android:layout_height="120dp"
-        android:clipToPadding="false"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp"
-        android:overScrollMode="never"
-        android:visibility="gone" />
-
     <!-- Tabs -->
     <com.google.android.material.tabs.TabLayout
         android:id="@+id/tabLayoutFiles"
@@ -79,7 +68,7 @@
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvSharedFiles"
         android:layout_width="match_parent"
-        android:layout_height="300dp"
+        android:layout_height="420dp"
         android:clipToPadding="false"
         android:paddingVertical="8dp"
         android:paddingHorizontal="8dp" />
@@ -88,7 +77,7 @@
     <TextView
         android:id="@+id/tvNoFiles"
         android:layout_width="match_parent"
-        android:layout_height="300dp"
+        android:layout_height="420dp"
         android:gravity="center"
         android:text="No files shared yet"
         android:textColor="@color/color_text_secondary"

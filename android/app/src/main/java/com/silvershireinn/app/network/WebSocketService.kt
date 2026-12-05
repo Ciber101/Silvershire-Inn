@@ -214,7 +214,7 @@ class WebSocketService : Service() {
         }
     }
 
-    @Volatile private var movedToSecure = false
+    @Volatile private var secureTriedAt = 0L
     @Volatile private var lastNetworkSwitchAt = 0L
 
     /** Reconnect immediately when the network becomes available (no waiting for backoff). */
@@ -455,9 +455,12 @@ class WebSocketService : Service() {
                 // some mobile networks, holding messages back for hours.
                 val preferred = json.optString("preferredUrl", "")
                 val sid = json.optString("serverId", "")
-                if (preferred.startsWith("https://") && sid.isNotBlank() && !movedToSecure &&
-                    PreferenceManager.serverUrl.trim().startsWith("http://", ignoreCase = true)) {
-                    movedToSecure = true
+                // (also an address saved without "http://"; tried again every 10 minutes if the
+                // secure one didn't answer)
+                if (preferred.startsWith("https://") && sid.isNotBlank() &&
+                    System.currentTimeMillis() - secureTriedAt > 10 * 60_000L &&
+                    !PreferenceManager.serverUrl.trim().startsWith("https://", ignoreCase = true)) {
+                    secureTriedAt = System.currentTimeMillis()
                     scope.launch {
                         if (WebSocketManager.sameServer(preferred, sid)) {
                             PreferenceManager.serverUrl = preferred

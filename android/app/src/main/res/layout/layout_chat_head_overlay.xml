@@ -395,17 +395,6 @@
             android:layout_height="1dp"
             android:background="@color/color_divider"/>
 
-        <!-- Photos and videos: big pictures in a row, swipe sideways; a tap opens the viewer -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/overlayMediaStrip"
-            android:layout_width="match_parent"
-            android:layout_height="120dp"
-            android:clipToPadding="false"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="8dp"
-            android:overScrollMode="never"
-            android:visibility="gone" />
-
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/overlayFileTabs"
             android:layout_width="match_parent"

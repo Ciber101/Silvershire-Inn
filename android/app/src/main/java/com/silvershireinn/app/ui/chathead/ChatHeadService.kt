@@ -1837,10 +1837,8 @@ class ChatHeadService : Service() {
                 showInOverlayMedia(f.fileId, f.fileName, f.mimeType, url)
             }
         }
-        val mediaStrip = view.findViewById<RecyclerView?>(R.id.overlayMediaStrip)
+        // Photos and videos: a grid of real pictures (first tab)
         val stripAdapter = com.silvershireinn.app.ui.chat.MediaStripAdapter { f -> openDrawerMedia(f) }
-        mediaStrip?.layoutManager = LinearLayoutManager(themedCtx, LinearLayoutManager.HORIZONTAL, false)
-        mediaStrip?.adapter = stripAdapter
         val filesAdapter = com.silvershireinn.app.ui.chat.SharedFilesAdapter(contactId, onOpenMedia = { f -> openDrawerMedia(f) }) { fileInfo ->
             ensureOverlayScope().launch {
                 val f  = FileRepository.ensureCached(applicationContext, fileInfo.fileId, fileInfo.mimeType, fileInfo.fileName)
@@ -1858,13 +1856,25 @@ class ChatHeadService : Service() {
         var drawerTab = 0
 
         fun applyDrawerTab() {
+            fun media(m: String) = m.startsWith("image/") || m.startsWith("video/")
             val filtered = when (drawerTab) {
-                1    -> allDrawerFiles.filter { it.mimeType.startsWith("image/") }
-                2    -> allDrawerFiles.filter { it.mimeType.startsWith("video/") }
-                3    -> allDrawerFiles.filter { !it.mimeType.startsWith("image/") && !it.mimeType.startsWith("video/") }
+                0    -> allDrawerFiles.filter { media(it.mimeType) }
+                1    -> allDrawerFiles.filter { !media(it.mimeType) }
                 else -> allDrawerFiles
             }
-            filesAdapter.submitList(filtered)
+            if (drawerTab == 0) {
+                if (filesRecycler?.adapter !== stripAdapter) {
+                    filesRecycler?.layoutManager = androidx.recyclerview.widget.GridLayoutManager(themedCtx, 3)
+                    filesRecycler?.adapter = stripAdapter
+                }
+                stripAdapter.submitList(filtered)
+            } else {
+                if (filesRecycler?.adapter !== filesAdapter) {
+                    filesRecycler?.layoutManager = LinearLayoutManager(themedCtx)
+                    filesRecycler?.adapter = filesAdapter
+                }
+                filesAdapter.submitList(filtered)
+            }
             val empty = filtered.isEmpty()
             tvNoFiles?.visibility     = if (empty) View.VISIBLE else View.GONE
             filesRecycler?.visibility = if (empty) View.GONE    else View.VISIBLE
@@ -1872,7 +1882,7 @@ class ChatHeadService : Service() {
 
         // Add tabs once
         fileTabs?.let { tabs ->
-            listOf("All", "Images", "Videos", "Files").forEach { name ->
+            listOf("Media", "Files", "All").forEach { name ->
                 tabs.addTab(tabs.newTab().setText(name))
             }
             tabs.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
@@ -2111,9 +2121,6 @@ class ChatHeadService : Service() {
                     withContext(Dispatchers.Main) {
                         allDrawerFiles = files
                         applyDrawerTab()
-                        val media = files.filter { it.mimeType.startsWith("image/") || it.mimeType.startsWith("video/") }
-                        stripAdapter.submitList(media)
-                        mediaStrip?.visibility = if (media.isEmpty()) View.GONE else View.VISIBLE
                     }
                 }
             }

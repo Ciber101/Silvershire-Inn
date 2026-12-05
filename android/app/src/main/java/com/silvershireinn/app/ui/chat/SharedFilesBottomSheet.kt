@@ -23,7 +23,8 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
 
     private lateinit var adapter: SharedFilesAdapter
     private var allFiles: List<SharedFileInfo> = emptyList()
-    private var currentTab = 0   // 0=All, 1=Images, 2=Videos, 3=Files
+    private var currentTab = 0   // 0=Media (grid), 1=Files, 2=Voice, 3=All
+    private lateinit var mediaAdapter: MediaStripAdapter
 
     interface Listener {
         fun onSendFileClicked()
@@ -50,10 +51,9 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
 
         binding.rvSharedFiles.layoutManager = LinearLayoutManager(requireContext())
         binding.rvSharedFiles.adapter = adapter
-        // Photos and videos as big pictures you swipe sideways; a tap opens the viewer, where
-        // you can keep swiping through the rest of this chat's
-        binding.rvMediaStrip.layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
-        binding.rvMediaStrip.adapter = MediaStripAdapter { info ->
+        // Photos and videos as real pictures in a grid (scrolls up and down); a tap opens the
+        // viewer, where you swipe left / right through the rest of this chat's
+        mediaAdapter = MediaStripAdapter { info ->
             val url = try { com.silvershireinn.app.network.MediaAuth.fileUrl(info.fileId) } catch (_: Exception) { "" }
             com.silvershireinn.app.ui.media.MediaViewerActivity.start(requireContext(), info.fileId, info.fileName, info.mimeType, url, conv)
         }
@@ -63,8 +63,8 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
             dismiss()
         }
 
-        // Tabs: All, Images, Videos, Files
-        listOf("All", "Photos", "Videos", "Files", "Voice").forEach { name ->
+        // Tabs: the pictures first, then files, voice messages, everything
+        listOf("Media", "Files", "Voice", "All").forEach { name ->
             binding.tabLayoutFiles.addTab(binding.tabLayoutFiles.newTab().setText(name))
         }
 
@@ -110,25 +110,33 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
                         uploadedAt = msg.timestamp
                     )
                 }
-            val media = allFiles.filter { it.mimeType.startsWith("image/") || it.mimeType.startsWith("video/") }
-            _binding?.let { b ->
-                (b.rvMediaStrip.adapter as? MediaStripAdapter)?.submitList(media)
-                b.rvMediaStrip.visibility = if (media.isEmpty()) View.GONE else View.VISIBLE
-            }
             updateList()
         }
     }
 
     private fun updateList() {
+        fun media(m: String) = m.startsWith("image/") || m.startsWith("video/")
         val filtered = when (currentTab) {
-            1    -> allFiles.filter { it.mimeType.startsWith("image/") }
-            2    -> allFiles.filter { it.mimeType.startsWith("video/") }
-            3    -> allFiles.filter { !it.mimeType.startsWith("image/") && !it.mimeType.startsWith("video/") }
-            4    -> allFiles.filter { it.mimeType.startsWith("audio/") }
+            0    -> allFiles.filter { media(it.mimeType) }
+            1    -> allFiles.filter { !media(it.mimeType) && !it.mimeType.startsWith("audio/") }
+            2    -> allFiles.filter { it.mimeType.startsWith("audio/") }
             else -> allFiles
         }
-        adapter.submitList(filtered)
         val b = _binding ?: return   // the list can finish loading after the sheet closed
+        if (currentTab == 0) {
+            if (b.rvSharedFiles.adapter !== mediaAdapter) {
+                b.rvSharedFiles.layoutManager = androidx.recyclerview.widget.GridLayoutManager(requireContext(), 3)
+                b.rvSharedFiles.adapter = mediaAdapter
+            }
+            mediaAdapter.submitList(filtered)
+        } else {
+            if (b.rvSharedFiles.adapter !== adapter) {
+                b.rvSharedFiles.layoutManager = LinearLayoutManager(requireContext())
+                b.rvSharedFiles.adapter = adapter
+            }
+            adapter.submitList(filtered)
+        }
+        b.tvNoFiles.text = when (currentTab) { 0 -> "No photos or videos yet"; 2 -> "No voice messages yet"; else -> "No files yet" }
         b.tvNoFiles.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
         b.rvSharedFiles.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
     }

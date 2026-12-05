@@ -155,8 +155,8 @@ const BRANDING_DIR    = path.join(DATA_DIR, 'branding');
 const APP_VERSION     = {
   // Raise versionCode / versionName together with android/app/build.gradle.kts for every update
   // you publish; notes = what people see in the "Silvershire Updates" chat.
-  versionCode: 44,
-  versionName: '1.0.43',
+  versionCode: 45,
+  versionName: '1.0.44',
   notes: '- Borders: dragons curve smoothly around square and diamond pictures, wings stay on the body\n- Web: pictures with borders shrink to fit their space, profile sheet opens at its final size, picture and shape stay in sync with the phone'
 };
 const UPDATES_USER    = 'Silvershire Updates';
@@ -615,9 +615,11 @@ function updateNoticeText() {
  *  version (new account, offline for a while, a missed notice): tell it now. */
 function updateNoticeForOld(u, ver) {
   if (AtRest.locked() || !users[u] || !(ver > 0) || ver >= APP_VERSION.versionCode) return;
-  if (!fs.existsSync(path.join(DOWNLOAD_DIR, 'silvershire-inn.apk'))) return;
-  if ((users[u].updateNoticeLive || 0) >= APP_VERSION.versionCode || updatesBlockedBy(u)) return;
-  if (!isUserConnected(u)) return;
+  const skip = (why) => console.log(`[UPDATES] ${u} is on app ${ver}: no notice (${why})`);
+  if (!fs.existsSync(path.join(DOWNLOAD_DIR, 'silvershire-inn.apk'))) return skip('no APK to download');
+  if ((users[u].updateNoticeLive || 0) >= APP_VERSION.versionCode) return skip('already told');
+  if (updatesBlockedBy(u)) return skip('Updates contact removed or blocked');
+  if (!isUserConnected(u)) return skip('phone went offline again');
   sendUpdateNoticeTo(u, updateNoticeText(), crypto.randomBytes(8).toString('hex') + '_' + u, new Date().toISOString());
   saveJSON(FRIENDS_FILE, friends); saveJSON(USERS_FILE, users);
   console.log('[UPDATES] ' + u + ' is on app ' + ver + ': sent the notice for ' + APP_VERSION.versionName);
@@ -2632,6 +2634,8 @@ wss.on('connection', (ws, req) => {
         const viaHttp = !!(ws.upgradeReq && !ws.upgradeReq.socket.encrypted &&
           String(ws.upgradeReq.headers['x-forwarded-proto'] || '').toLowerCase() !== 'https');
         const preferredUrl = viaHttp && !isLocalIp(clientIp(ws.upgradeReq)) ? secureOrigin() : null;
+        if (viaHttp && !preferredUrl && !isLocalIp(clientIp(ws.upgradeReq))) console.log(`[SECURE] ${username} signs in over plain http and no secure address is known yet`);
+        else if (preferredUrl) console.log(`[SECURE] offered the secure address to ${username}`);
         send(ws, { type: 'login_ok', name: username, settings: users[username]?.settings || null, shareUrl: shareLink(),
                    serverId: SERVER_ID, ...(preferredUrl ? { preferredUrl } : {}),
                    httpToken: mintHttpToken(username, ws.prevHttpToken),

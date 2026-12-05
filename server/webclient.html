@@ -990,11 +990,11 @@
   #lightbox .lb-nav.prev { left:12px; } #lightbox .lb-nav.next { right:12px; }
   #lightbox.gallery .lb-nav { display:block; }
   #lightbox .lb-count { color:#ccc; font-size:12.5px; min-height:16px; }
-  /* shared files: photos and videos as pictures in a row you scroll sideways */
+  /* shared files: photos and videos as a grid of pictures (the panel scrolls up and down) */
   #filesDrawer .fd-sec { padding:10px 12px 4px; color:var(--text-dim); font-size:11.5px; letter-spacing:.4px; text-transform:uppercase; }
-  #filesDrawer .fd-media { display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; padding:4px 10px 10px; scroll-snap-type:x proximity; flex:0 0 auto; }
-  #filesDrawer .fd-tile { position:relative; flex:0 0 104px; height:104px; border-radius:12px; overflow:hidden; background:var(--panel2);
-    border:1px solid var(--border); cursor:pointer; scroll-snap-align:start; padding:0; }
+  #filesDrawer .fd-media { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; padding:4px 10px 10px; }
+  #filesDrawer .fd-tile { position:relative; width:100%; aspect-ratio:1 / 1; border-radius:10px; overflow:hidden; background:var(--panel2);
+    border:1px solid var(--border); cursor:pointer; padding:0; }
   #filesDrawer .fd-tile:hover { border-color:var(--gold-dim); }
   #filesDrawer .fd-tile img, #filesDrawer .fd-tile video { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
   #filesDrawer .fd-tile .fd-play { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:34px; height:34px; border-radius:50%;
@@ -7284,8 +7284,8 @@ async function toggleFilesDrawer() {
     (state.msgs[conv] || []).filter(m => m.att && m.att.fileId && !m.deleted && !state.lockedPeers.has(m.from)).slice().reverse();
   const isMedia = (m) => /^(image|video)\//.test(String(m.att.mime || ''));
   const media = all.filter(isMedia), files = all.filter(m => !isMedia(m));
-  // Photos and videos: real pictures in a row you scroll sideways; click one to open it and
-  // keep going with the arrows (or swipe)
+  // Photos and videos: a grid of real pictures; click one to open it, then go left / right
+  // through the rest with the arrows, the arrow keys or a swipe
   const tiles = media.map(m => {
     const f = m.att, video = String(f.mime || '').startsWith('video/'), enc = MediaE2E.isEnc(f);
     let pic;
