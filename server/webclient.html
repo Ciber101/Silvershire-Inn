@@ -1892,6 +1892,7 @@ const state = {
   replyTo: null,
   histRequested: {},
   histMore: {},                // chat -> the server has older messages than the ones here
+  fdServer: {},                // chat -> { files, at }: files the server still stores for it
   histLoading: {},             // chat -> an older page is on its way
   scrolledOnce: {},            // username -> bool (auto-scroll done for this chat open)
   fabUnread: 0,                // new msgs while scrolled up (badge on scroll arrow)
@@ -4096,7 +4097,7 @@ function logout(reason) {
   state.me = null; state.current = null; state.mediaToken = null; state.httpToken = null;
   state.serverPass = null;
   state.msgs = {}; state.contacts = []; state.unread = {};
-  state.histRequested = {}; state.histMore = {}; state.histLoading = {}; state.scrolledOnce = {}; state.typing = {};
+  state.histRequested = {}; state.histMore = {}; state.histLoading = {}; state.fdServer = {}; state.scrolledOnce = {}; state.typing = {};
   state.pendingReqs = []; state.online = {}; state.replyTo = null;
   outbox.clear();
   Crypto.peerKeys = {};
@@ -6522,39 +6523,40 @@ function closeLightbox() {
   _lbResetTransform();
 }
 /* Gallery: the lightbox steps through this chat's photos and videos (arrows, keys, swipe). */
-let _gal = null;   // { conv, ids: [messageId...], i }
-function chatMediaIds(conv) {
+let _gal = null;   // { conv, items: [{ id, att }...], i }
+function chatMediaItems(conv) {
   return (state.msgs[conv] || []).filter(m => m.att && m.att.fileId && !m.deleted && !state.lockedPeers.has(m.from) &&
-    /^(image|video)\//.test(String(m.att.mime || ''))).map(m => m.messageId);
+    /^(image|video)\//.test(String(m.att.mime || ''))).map(m => ({ id: m.messageId, att: m.att }));
 }
-function openGallery(conv, messageId) {
-  const ids = chatMediaIds(conv);
-  const i = ids.indexOf(messageId);
+/** Open [id] and let the arrows go through [items] (default: the chat's photos and videos). */
+function openGallery(conv, id, items) {
+  const list = items || chatMediaItems(conv);
+  const i = list.findIndex(x => x.id === id);
   if (i < 0) return false;
-  _gal = { conv, ids, i };
+  _gal = { conv, items: list, i };
   showGalleryItem();
   return true;
 }
 async function showGalleryItem() {
   const g = _gal; if (!g) return;
-  const m = (state.msgs[g.conv] || []).find(x => x.messageId === g.ids[g.i]);
-  if (!m || !m.att) return;
-  const att = m.att, isVideo = String(att.mime || '').startsWith('video/');
+  const it = g.items[g.i];
+  if (!it || !it.att) return;
+  const att = it.att, isVideo = String(att.mime || '').startsWith('video/');
   let url;
   try {
     if (MediaE2E.isEnc(att)) { MediaE2E.remember(att); url = (await MediaE2E.getPlain(att)).url; }
     else url = fileUrl(att.fileId);
   } catch (_) { toast("\u26A0 Couldn't open it"); return; }
-  if (_gal !== g || g.ids[g.i] !== m.messageId) return;     // moved on meanwhile
+  if (_gal !== g || g.items[g.i] !== it) return;     // moved on meanwhile
   openLightbox(url, att.name || '', isVideo);
   const lb = document.getElementById('lightbox');
-  lb.classList.toggle('gallery', g.ids.length > 1);
+  lb.classList.toggle('gallery', g.items.length > 1);
   const cnt = document.getElementById('lbCount');
-  if (cnt) cnt.textContent = g.ids.length > 1 ? (g.i + 1) + ' / ' + g.ids.length : '';
+  if (cnt) cnt.textContent = g.items.length > 1 ? (g.i + 1) + ' / ' + g.items.length : '';
 }
 function galleryStep(d) {
-  const g = _gal; if (!g || g.ids.length < 2) return;
-  g.i = (g.i + d + g.ids.length) % g.ids.length;
+  const g = _gal; if (!g || g.items.length < 2) return;
+  g.i = (g.i + d + g.items.length) % g.items.length;
   const vid = document.getElementById('lbVideo');
   if (vid) { try { vid.pause(); } catch (_) {} }
   showGalleryItem();
@@ -7333,13 +7335,37 @@ function openFilesDrawer() {
 }
 function _fdOwnsVoice() { return !!(_voiceWrap && _voiceWrap.closest && _voiceWrap.closest('#filesDrawer')); }
 function setFilesTab(t) { _fdTab = t; renderFilesDrawer(); }
+/** The list of files the server still has for this chat (also ones from messages it dropped). */
+async function fetchServerFiles(conv) {
+  if (!state.me || !conv || (state.fdServer[conv] && state.fdServer[conv].loading)) return;
+  state.fdServer[conv] = Object.assign(state.fdServer[conv] || { files: [] }, { loading: true, at: Date.now() });
+  try {
+    const r = await fetch(`${httpBase()}/files/${encodeURIComponent(state.me)}/${encodeURIComponent(conv)}${authQS()}`,
+      { headers: mediaHeaders(), credentials: fetchCreds() });
+    if (r.ok) { const j = await r.json(); state.fdServer[conv].files = Array.isArray(j.files) ? j.files : []; }
+  } catch (_) {}
+  state.fdServer[conv].loading = false;
+  state.fdServer[conv].at = Date.now();
+  if (state.current === conv && document.getElementById('filesDrawer')?.classList.contains('visible')) renderFilesDrawer();
+}
 function renderFilesDrawer() {
   const conv = state.current;
   const list = document.getElementById('fdList');
   if (!conv || !list) return;
   document.querySelectorAll('#fdTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === _fdTab));
-  const all = (!isGroup(conv) && state.lockedPeers.has(conv)) ? [] :
+  const fromMsgs = (!isGroup(conv) && state.lockedPeers.has(conv)) ? [] :
     (state.msgs[conv] || []).filter(m => m.att && m.att.fileId && !m.deleted && !state.lockedPeers.has(m.from)).slice().reverse();
+  // Files still stored on the server from messages it no longer keeps: the ones sent before files
+  // were end-to-end encrypted open here; encrypted ones need keys only the phones have.
+  const known = new Set(fromMsgs.map(m => m.att.fileId));
+  const srv = ((state.fdServer[conv] && state.fdServer[conv].files) || []).filter(f => f && f.fileId && !known.has(f.fileId) && !state.lockedPeers.has(f.uploadedBy));
+  const older = srv.filter(f => !f.e2e && f.mimeType && f.mimeType !== 'application/octet-stream').map(f => ({
+    messageId: 'srv_' + f.fileId, from: f.uploadedBy, sent: f.uploadedBy === state.me, ts: f.uploadedAt,
+    att: { fileId: f.fileId, name: f.originalName || 'file', mime: f.mimeType || '', size: f.size || 0 } }))
+    .sort((a, b) => (Date.parse(b.ts) || 0) - (Date.parse(a.ts) || 0));
+  const lockedOld = srv.length - older.length;
+  const all = fromMsgs.concat(older);
+  if (!state.fdServer[conv] || Date.now() - state.fdServer[conv].at > 60000) fetchServerFiles(conv);
   const kind = (m) => { const t = String(m.att.mime || ''); return /^(image|video)\//.test(t) ? 'media' : t.startsWith('audio/') ? 'voice' : 'files'; };
   const who = (m) => esc(m.sent ? 'You' : displayName(m.from));
   const when = (m) => { try { return new Date(m.ts).toLocaleDateString([], { month: 'short', day: 'numeric' }); } catch (_) { return ''; } };
@@ -7348,7 +7374,7 @@ function renderFilesDrawer() {
     let pic;
     if (!video) pic = enc ? `<img alt="" data-th-fid="${esc(f.fileId)}">` : `<img alt="" loading="lazy" src="${esc(fileUrl(f.fileId))}">`;
     else if (f.th) pic = `<img alt="" src="data:image/jpeg;base64,${esc(f.th)}">`;
-    else if (!enc) pic = `<video muted playsinline preload="metadata" src="${esc(fileUrl(f.fileId))}#t=0.1"></video>`;
+    else if (!enc) pic = `<video muted playsinline preload="none" data-lazy-src="${esc(fileUrl(f.fileId))}#t=0.1"></video>`;
     else pic = '';
     return `<button type="button" class="fd-tile" data-gal="${esc(m.messageId)}" title="${esc(f.name || '')}">${pic}${video ? `<span class="fd-play">${ic('play')}</span>` : ''}</button>`;
   };
@@ -7381,12 +7407,24 @@ function renderFilesDrawer() {
   else if (_fdTab === 'files') html = files.length ? files.map(fileHtml).join('') : empty('No files yet');
   else html = all.length ? all.map(m => kind(m) === 'voice' ? voiceHtml(m) : fileHtml(m)).join('') : empty('Nothing shared in this chat yet');
   if (state.histMore[conv]) html += `<div style="padding:10px;text-align:center"><button type="button" class="btn" onclick="this.disabled=true; this.textContent='Loading...'; loadOlder(${jsAttr(conv)})">Load older messages</button></div>`;
+  else {
+    if (lockedOld > 0) html += `<div style="padding:10px 14px;color:var(--text-dim);font-size:11.5px">${lockedOld} older encrypted file${lockedOld === 1 ? '' : 's'} can only be opened on the phones that got ${lockedOld === 1 ? 'it' : 'them'} (their keys were in messages the server no longer has).</div>`;
+  }
   list.innerHTML = html;
   list.querySelectorAll('[data-enc-dl]').forEach(a => a.onclick = (e) => {
     e.preventDefault(); const att = MediaE2E.atts.get(a.dataset.encDl); if (att) MediaE2E.download(att);
   });
   // a photo or video: open it, then go left / right through the rest (arrows, keys, swipe)
-  list.querySelectorAll('[data-gal]').forEach(b => b.onclick = () => openGallery(conv, b.dataset.gal));
+  // video previews load only when scrolled into view (a chat can have hundreds)
+  const vids = list.querySelectorAll('video[data-lazy-src]');
+  if (vids.length) {
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => {
+      for (const en of ents) if (en.isIntersecting) { io.unobserve(en.target); en.target.preload = 'metadata'; en.target.src = en.target.dataset.lazySrc; }
+    }, { root: list, rootMargin: '300px 0px' }) : null;
+    vids.forEach(v => { if (io) io.observe(v); else { v.preload = 'metadata'; v.src = v.dataset.lazySrc; } });
+  }
+  const galItems = media.map(m => ({ id: m.messageId, att: m.att }));
+  list.querySelectorAll('[data-gal]').forEach(b => b.onclick = () => openGallery(conv, b.dataset.gal, galItems));
   bindVoiceMessages(list);
   // encrypted photos: decrypted here for the pictures (one at a time)
   (async () => {

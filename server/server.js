@@ -4391,6 +4391,31 @@ setInterval(() => {
   } catch (e) { console.error('[CRASH] export failed', e.message); }
 }, 3000);
 
+// Developer aid: hist-check.request -> hist-check.txt: per chat, how many messages the server
+// keeps, their date range, and how many files were uploaded inside that range (counts and dates
+// only, nothing that was said or sent).
+const HIST_CHECK_REQ = path.join(__dirname, 'hist-check.request');
+setInterval(() => {
+  if (!fs.existsSync(HIST_CHECK_REQ) || AtRest.locked()) return;
+  try { fs.unlinkSync(HIST_CHECK_REQ); } catch (_) {}
+  const out = [];
+  try {
+    const ups = uploadIndexAll();
+    for (const f of fs.readdirSync(HISTORY_DIR).filter(f => f.endsWith('.json'))) {
+      const h = loadJSON(path.join(HISTORY_DIR, f), []);
+      if (!Array.isArray(h) || !h.length) continue;
+      const [a, b] = f.replace(/\.json$/, '').split('__');
+      const first = h[0].timestamp, last = h[h.length - 1].timestamp, t0 = Date.parse(first) || 0;
+      const inChat = ups.filter(u => (u.uploadedBy === a && u.conversationWith === b) || (u.uploadedBy === b && u.conversationWith === a));
+      const inRange = inChat.filter(u => (Date.parse(u.uploadedAt) || 0) >= t0);
+      const kinds = {};
+      for (const u of inRange) { const k = u.e2e ? 'encrypted' : String(u.mimeType || '?').split('/')[0]; kinds[k] = (kinds[k] || 0) + 1; }
+      out.push(`${f}: ${h.length} messages, ${first} .. ${last}; uploads in chat ${inChat.length}, inside that range ${inRange.length} ${JSON.stringify(kinds)}`);
+    }
+  } catch (e) { out.push('error: ' + e.message); }
+  try { fs.writeFileSync(path.join(__dirname, 'hist-check.txt'), out.join('\n') + '\n'); } catch (_) {}
+}, 3000);
+
 // Developer aid: lp-test.request (one link per line) -> lp-test.txt with what each link's
 // preview comes out as. Touches no user data, so it works locked too.
 const LP_TEST_REQ = path.join(__dirname, 'lp-test.request');
