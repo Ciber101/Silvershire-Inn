@@ -107,7 +107,8 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
                         mimeType   = msg.attachmentMime ?: "application/octet-stream",
                         size       = msg.attachmentSize,
                         uploadedBy = msg.fromUser,
-                        uploadedAt = msg.timestamp
+                        uploadedAt = msg.timestamp,
+                        messageId  = msg.messageId
                     )
                 }
             updateList()

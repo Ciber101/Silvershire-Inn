@@ -1859,7 +1859,8 @@ class ChatHeadService : Service() {
             fun media(m: String) = m.startsWith("image/") || m.startsWith("video/")
             val filtered = when (drawerTab) {
                 0    -> allDrawerFiles.filter { media(it.mimeType) }
-                1    -> allDrawerFiles.filter { !media(it.mimeType) }
+                1    -> allDrawerFiles.filter { !media(it.mimeType) && !it.mimeType.startsWith("audio/") }
+                2    -> allDrawerFiles.filter { it.mimeType.startsWith("audio/") }
                 else -> allDrawerFiles
             }
             if (drawerTab == 0) {
@@ -1882,7 +1883,7 @@ class ChatHeadService : Service() {
 
         // Add tabs once
         fileTabs?.let { tabs ->
-            listOf("Media", "Files", "All").forEach { name ->
+            listOf("Media", "Files", "Voice", "All").forEach { name ->
                 tabs.addTab(tabs.newTab().setText(name))
             }
             tabs.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {

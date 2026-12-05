@@ -31,7 +31,9 @@ data class SharedFileInfo(
     val mimeType: String,
     val size: Long,
     val uploadedBy: String,
-    val uploadedAt: String
+    val uploadedAt: String,
+    /** The message it came in (voice messages play here with the same player as in the chat). */
+    val messageId: String = ""
 )
 
 object FileRepository {

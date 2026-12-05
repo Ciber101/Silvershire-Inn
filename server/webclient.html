@@ -1232,6 +1232,13 @@
     color:var(--gold); font-weight:600;
   }
   #filesDrawer .fd-list { flex:1; overflow-y:auto; padding:6px; }
+  #filesDrawer .fd-tabs { display:flex; border-bottom:1px solid var(--border); padding:0 6px; flex:0 0 auto; }
+  #filesDrawer .fd-tabs button { flex:1; background:none; border:none; border-bottom:2px solid transparent; color:var(--text-dim);
+    padding:10px 4px 8px; font-size:13px; cursor:pointer; }
+  #filesDrawer .fd-tabs button.on { color:var(--gold); border-bottom-color:var(--gold); }
+  #filesDrawer .fd-voice { padding:8px 10px; border-radius:10px; margin-bottom:2px; }
+  #filesDrawer .fd-voice:hover { background:var(--panel); }
+  #filesDrawer .fd-voice .fd-meta { color:var(--text-dim); font-size:11px; margin:4px 0 0 2px; }
   #filesDrawer .fd-item {
     display:flex; align-items:center; gap:9px; padding:10px 12px;
     border-radius:10px; font-size:13px; margin-bottom:2px;
@@ -1621,6 +1628,12 @@
       <button id="scrollFab" onclick="scrollToBottom(true)" aria-label="Scroll to newest"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-down"/></svg><span id="fabBadge"></span></button>
       <div id="filesDrawer">
         <div class="fd-head">Shared files<div style="flex:1"></div><button class="iconbtn" onclick="toggleFilesDrawer()"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
+        <div class="fd-tabs" id="fdTabs">
+          <button type="button" data-tab="media" onclick="setFilesTab('media')">Media</button>
+          <button type="button" data-tab="files" onclick="setFilesTab('files')">Files</button>
+          <button type="button" data-tab="voice" onclick="setFilesTab('voice')">Voice</button>
+          <button type="button" data-tab="all" onclick="setFilesTab('all')">All</button>
+        </div>
         <div class="fd-list" id="fdList"></div>
       </div>
     </div>
@@ -7272,21 +7285,29 @@ async function doForward(target) {
 /* ═══════════════════════════════════════════════════════════════
    SHARED FILES DRAWER
    ═══════════════════════════════════════════════════════════════ */
-async function toggleFilesDrawer() {
+/* Shared files (like the phone): Media (a grid of pictures), Files, Voice (play them right
+   here) and All. Built from this chat's messages: encrypted files are only "file" on the
+   server, and the keys to open them are in the messages. */
+let _fdTab = 'media';
+function toggleFilesDrawer() {
   const d = document.getElementById('filesDrawer');
   d.classList.toggle('visible');
-  if (!d.classList.contains('visible') || !state.current) return;
+  if (!d.classList.contains('visible') || !state.current) { try { _voiceAudio && _fdOwnsVoice() && _voiceAudio.pause(); } catch (_) {} return; }
+  renderFilesDrawer();
+}
+function _fdOwnsVoice() { return !!(_voiceWrap && _voiceWrap.closest && _voiceWrap.closest('#filesDrawer')); }
+function setFilesTab(t) { _fdTab = t; renderFilesDrawer(); }
+function renderFilesDrawer() {
   const conv = state.current;
   const list = document.getElementById('fdList');
-  // Built from this chat's messages: encrypted files are only "file" on the server, and the
-  // keys to open them are in the messages.
+  if (!conv || !list) return;
+  document.querySelectorAll('#fdTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === _fdTab));
   const all = (!isGroup(conv) && state.lockedPeers.has(conv)) ? [] :
     (state.msgs[conv] || []).filter(m => m.att && m.att.fileId && !m.deleted && !state.lockedPeers.has(m.from)).slice().reverse();
-  const isMedia = (m) => /^(image|video)\//.test(String(m.att.mime || ''));
-  const media = all.filter(isMedia), files = all.filter(m => !isMedia(m));
-  // Photos and videos: a grid of real pictures; click one to open it, then go left / right
-  // through the rest with the arrows, the arrow keys or a swipe
-  const tiles = media.map(m => {
+  const kind = (m) => { const t = String(m.att.mime || ''); return /^(image|video)\//.test(t) ? 'media' : t.startsWith('audio/') ? 'voice' : 'files'; };
+  const who = (m) => esc(m.sent ? 'You' : displayName(m.from));
+  const when = (m) => { try { return new Date(m.ts).toLocaleDateString([], { month: 'short', day: 'numeric' }); } catch (_) { return ''; } };
+  const tileHtml = (m) => {
     const f = m.att, video = String(f.mime || '').startsWith('video/'), enc = MediaE2E.isEnc(f);
     let pic;
     if (!video) pic = enc ? `<img alt="" data-th-fid="${esc(f.fileId)}">` : `<img alt="" loading="lazy" src="${esc(fileUrl(f.fileId))}">`;
@@ -7294,9 +7315,18 @@ async function toggleFilesDrawer() {
     else if (!enc) pic = `<video muted playsinline preload="metadata" src="${esc(fileUrl(f.fileId))}#t=0.1"></video>`;
     else pic = '';
     return `<button type="button" class="fd-tile" data-gal="${esc(m.messageId)}" title="${esc(f.name || '')}">${pic}${video ? `<span class="fd-play">${ic('play')}</span>` : ''}</button>`;
-  }).join('');
-  const mediaHtml = media.length ? `<div class="fd-sec">Photos and videos (${media.length})</div><div class="fd-media">${tiles}</div>` : '';
-  list.innerHTML = mediaHtml + (files.length && media.length ? '<div class="fd-sec">Files</div>' : '') + files.map(m => {
+  };
+  const voiceHtml = (m) => {
+    const f = m.att, enc = MediaE2E.isEnc(f);
+    const src = enc ? '' : fileUrl(f.fileId);
+    const encAttr = enc ? ` data-enc-fid="${esc(f.fileId)}"` : '';
+    return `<div class="fd-voice"><div class="voice-msg" data-src="${esc(src)}" data-seed="${esc(m.messageId || f.name)}"${encAttr}>
+        <button type="button" class="vp-btn" title="Play">${ic('play')}</button>
+        <div class="vp-wave" aria-label="Seek"></div>
+        <div class="vp-time">0:00</div>
+      </div><div class="fd-meta">${who(m)} · ${esc(when(m))}</div></div>`;
+  };
+  const fileHtml = (m) => {
     const f = m.att, mt = String(f.mime || '');
     const icon = ic(mt.startsWith('image/') ? 'image' : mt.startsWith('video/') ? 'film' : mt.startsWith('audio/') ? 'music' : 'file');
     const link = MediaE2E.isEnc(f)
@@ -7304,14 +7334,23 @@ async function toggleFilesDrawer() {
       : `<a href="${esc(fileUrl(f.fileId))}" download="${esc(f.name)}" title="Download">${ic('download')}</a>`;
     return `<div class="fd-item"><div class="fd-ic">${icon}</div>
       <div style="min-width:0"><div style="word-break:break-all">${esc(f.name)}</div>
-      <div style="color:var(--text-dim);font-size:11px">${fmtSize(f.size)} · ${esc(m.sent ? 'You' : displayName(m.from))}</div></div>
+      <div style="color:var(--text-dim);font-size:11px">${fmtSize(f.size)} · ${who(m)} · ${esc(when(m))}</div></div>
       ${link}</div>`;
-  }).join('');
-  if (!all.length) list.innerHTML = '<div style="padding:14px;color:var(--text-dim)">No shared files loaded in this chat yet</div>';
+  };
+  const media = all.filter(m => kind(m) === 'media'), voice = all.filter(m => kind(m) === 'voice'), files = all.filter(m => kind(m) === 'files');
+  const empty = (t) => `<div style="padding:16px 14px;color:var(--text-dim)">${t}</div>`;
+  let html = '';
+  if (_fdTab === 'media') html = media.length ? `<div class="fd-media">${media.map(tileHtml).join('')}</div>` : empty('No photos or videos yet');
+  else if (_fdTab === 'voice') html = voice.length ? voice.map(voiceHtml).join('') : empty('No voice messages yet');
+  else if (_fdTab === 'files') html = files.length ? files.map(fileHtml).join('') : empty('No files yet');
+  else html = all.length ? all.map(m => kind(m) === 'voice' ? voiceHtml(m) : fileHtml(m)).join('') : empty('Nothing shared in this chat yet');
+  list.innerHTML = html;
   list.querySelectorAll('[data-enc-dl]').forEach(a => a.onclick = (e) => {
     e.preventDefault(); const att = MediaE2E.atts.get(a.dataset.encDl); if (att) MediaE2E.download(att);
   });
+  // a photo or video: open it, then go left / right through the rest (arrows, keys, swipe)
   list.querySelectorAll('[data-gal]').forEach(b => b.onclick = () => openGallery(conv, b.dataset.gal));
+  bindVoiceMessages(list);
   // encrypted photos: decrypted here for the pictures (one at a time)
   (async () => {
     for (const im of list.querySelectorAll('img[data-th-fid]')) {
