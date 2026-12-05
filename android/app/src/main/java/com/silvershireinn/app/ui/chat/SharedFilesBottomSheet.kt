@@ -50,6 +50,13 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
 
         binding.rvSharedFiles.layoutManager = LinearLayoutManager(requireContext())
         binding.rvSharedFiles.adapter = adapter
+        // Photos and videos as big pictures you swipe sideways; a tap opens the viewer, where
+        // you can keep swiping through the rest of this chat's
+        binding.rvMediaStrip.layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
+        binding.rvMediaStrip.adapter = MediaStripAdapter { info ->
+            val url = try { com.silvershireinn.app.network.MediaAuth.fileUrl(info.fileId) } catch (_: Exception) { "" }
+            com.silvershireinn.app.ui.media.MediaViewerActivity.start(requireContext(), info.fileId, info.fileName, info.mimeType, url, conv)
+        }
 
         binding.btnSendFile.setOnClickListener {
             listener?.onSendFileClicked()
@@ -103,6 +110,11 @@ class SharedFilesBottomSheet : BottomSheetDialogFragment() {
                         uploadedAt = msg.timestamp
                     )
                 }
+            val media = allFiles.filter { it.mimeType.startsWith("image/") || it.mimeType.startsWith("video/") }
+            _binding?.let { b ->
+                (b.rvMediaStrip.adapter as? MediaStripAdapter)?.submitList(media)
+                b.rvMediaStrip.visibility = if (media.isEmpty()) View.GONE else View.VISIBLE
+            }
             updateList()
         }
     }

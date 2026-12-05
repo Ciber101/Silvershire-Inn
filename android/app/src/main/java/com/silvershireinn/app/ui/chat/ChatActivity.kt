@@ -625,13 +625,9 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
             }
         }
 
-        binding.btnAttach.setOnClickListener {
-            HapticUtil.vibrate(this)
-            val sheet = SharedFilesBottomSheet.newInstance(contactName)
-            sheet.listener = this
-            sheet.show(supportFragmentManager, SharedFilesBottomSheet.TAG)
-            viewModel.loadSharedFiles()
-        }
+        binding.btnAttach.setOnClickListener { HapticUtil.vibrate(this); openSharedFiles() }
+        // Folder at the top (like the web app): this chat's photos, videos and files
+        binding.btnSharedFiles.setOnClickListener { HapticUtil.vibrate(this); openSharedFiles() }
 
         binding.btnCamera.setOnClickListener { HapticUtil.vibrate(this); showCameraChooser() }
 
@@ -1416,6 +1412,14 @@ class ChatActivity : AppCompatActivity(), SharedFilesBottomSheet.Listener {
                 }
             }
             .show()
+    }
+
+    private fun openSharedFiles() {
+        if (supportFragmentManager.findFragmentByTag(SharedFilesBottomSheet.TAG) != null) return
+        val sheet = SharedFilesBottomSheet.newInstance(contactName)
+        sheet.listener = this
+        sheet.show(supportFragmentManager, SharedFilesBottomSheet.TAG)
+        viewModel.loadSharedFiles()
     }
 
     private fun canReact(msg: Message): Boolean =

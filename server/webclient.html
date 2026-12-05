@@ -983,6 +983,23 @@
   #lightbox.visible { display:flex; }
   #lightbox img { max-width:92vw; max-height:84vh; border-radius:8px; }
   #lightbox .lb-actions { display:flex; gap:14px; }
+  /* gallery: previous / next through this chat's photos and videos */
+  #lightbox .lb-nav { position:fixed; top:50%; transform:translateY(-50%); width:48px; height:72px; border:none; border-radius:12px;
+    background:rgba(20,20,24,.55); color:#fff; font-size:34px; line-height:1; cursor:pointer; display:none; z-index:2; }
+  #lightbox .lb-nav:hover { background:rgba(40,40,46,.8); }
+  #lightbox .lb-nav.prev { left:12px; } #lightbox .lb-nav.next { right:12px; }
+  #lightbox.gallery .lb-nav { display:block; }
+  #lightbox .lb-count { color:#ccc; font-size:12.5px; min-height:16px; }
+  /* shared files: photos and videos as pictures in a row you scroll sideways */
+  #filesDrawer .fd-sec { padding:10px 12px 4px; color:var(--text-dim); font-size:11.5px; letter-spacing:.4px; text-transform:uppercase; }
+  #filesDrawer .fd-media { display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; padding:4px 10px 10px; scroll-snap-type:x proximity; flex:0 0 auto; }
+  #filesDrawer .fd-tile { position:relative; flex:0 0 104px; height:104px; border-radius:12px; overflow:hidden; background:var(--panel2);
+    border:1px solid var(--border); cursor:pointer; scroll-snap-align:start; padding:0; }
+  #filesDrawer .fd-tile:hover { border-color:var(--gold-dim); }
+  #filesDrawer .fd-tile img, #filesDrawer .fd-tile video { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+  #filesDrawer .fd-tile .fd-play { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:34px; height:34px; border-radius:50%;
+    background:rgba(0,0,0,.55); color:#fff; display:flex; align-items:center; justify-content:center; }
+  #filesDrawer .fd-tile .fd-play .ic { width:18px; height:18px; }
   /* Notes PIN / password box: big, clear, with a visible caret and dots */
   .modal input.nl-input, body.theme-ornate .modal input.nl-input[type=password] { width:100%; box-sizing:border-box; font-size:22px; letter-spacing:6px; padding:12px 14px;
     background:#0e0f11; color:#fff; caret-color:var(--gold); border:1.5px solid var(--gold-dim); border-radius:10px; text-align:center; }
@@ -1622,10 +1639,13 @@
 
 <div id="ctxMenu"></div>
 <div id="lightbox" onclick="if(event.target===this)closeLightbox()">
+  <button type="button" class="lb-nav prev" id="lbPrev" onclick="event.stopPropagation(); galleryStep(-1)" aria-label="Previous">‹</button>
+  <button type="button" class="lb-nav next" id="lbNext" onclick="event.stopPropagation(); galleryStep(1)" aria-label="Next">›</button>
   <div class="lb-stage" id="lbStage">
     <img id="lbImg" alt="">
     <video id="lbVideo" class="lb-video" controls playsinline style="display:none"></video>
   </div>
+  <div class="lb-count" id="lbCount"></div>
   <div class="lb-actions">
     <button id="lbEdit" onclick="openImageEditor()"><svg class="ic inl" aria-hidden="true" focusable="false"><use href="#i-pen"/></svg>Edit</button>
     <button id="lbCopy" onclick="copyPicture(document.getElementById('lbImg'))"><svg class="ic inl" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>Copy</button>
@@ -5948,7 +5968,11 @@ document.getElementById('messages').addEventListener('click', (e) => {
   const q = e.target.closest('.quote.jumpable');
   if (q && q.dataset.jump) { jumpToMessage(q.dataset.jump); return; }
   const img = e.target.closest('img.att[data-lb]');
-  if (img) { openLightbox(img.dataset.lb, img.dataset.name || ''); return; }
+  if (img) {
+    const mid = img.closest('.msg')?.dataset.mid;
+    if (mid && state.current && openGallery(state.current, mid)) return;   // swipe through the chat's photos and videos
+    openLightbox(img.dataset.lb, img.dataset.name || ''); return;
+  }
   const encDl = e.target.closest('[data-enc-dl]');
   if (encDl) { e.preventDefault(); const att = MediaE2E.atts.get(encDl.dataset.encDl); if (att) MediaE2E.download(att); return; }
   const cancel = e.target.closest('[data-cancel-up]');
@@ -6130,7 +6154,12 @@ function enhanceVideoPlayers(root) {
     pp.onclick = async (e) => { e.stopPropagation(); if (!(await ensureSrc())) return; if (v.paused) v.play().catch(()=>{}); else v.pause(); showCtrl(); };
     seek.oninput = () => { if (!v.duration) return; v.currentTime = (seek.value / 1000) * v.duration; showCtrl(); };
     vol.oninput = () => { v.volume = vol.value / 100; v.muted = v.volume === 0; };
-    fs.onclick = async (e) => { e.stopPropagation(); if (!(await ensureSrc())) return; openLightbox(src, wrap.dataset.name || 'video', true); };
+    fs.onclick = async (e) => {
+      e.stopPropagation();
+      const mid = wrap.closest('.msg')?.dataset.mid;
+      if (mid && state.current) { try { v.pause(); } catch (_) {} if (openGallery(state.current, mid)) return; }
+      if (!(await ensureSrc())) return; openLightbox(src, wrap.dataset.name || 'video', true);
+    };
     v.addEventListener('timeupdate', sync);
     v.addEventListener('play', sync);
     v.addEventListener('pause', sync);
@@ -6466,12 +6495,70 @@ async function edExport(how) {
 function closeLightbox() {
   const lb = document.getElementById('lightbox');
   lb.classList.remove('visible');
+  lb.classList.remove('gallery');
+  _gal = null;
+  const cnt = document.getElementById('lbCount'); if (cnt) cnt.textContent = '';
   const vid = document.getElementById('lbVideo');
   if (vid) { vid.pause(); vid.removeAttribute('src'); vid.load(); vid.style.display = 'none'; }
   const img = document.getElementById('lbImg');
   if (img) { img.style.display = ''; img.style.transform = ''; }
   _lbResetTransform();
 }
+/* Gallery: the lightbox steps through this chat's photos and videos (arrows, keys, swipe). */
+let _gal = null;   // { conv, ids: [messageId...], i }
+function chatMediaIds(conv) {
+  return (state.msgs[conv] || []).filter(m => m.att && m.att.fileId && !m.deleted && !state.lockedPeers.has(m.from) &&
+    /^(image|video)\//.test(String(m.att.mime || ''))).map(m => m.messageId);
+}
+function openGallery(conv, messageId) {
+  const ids = chatMediaIds(conv);
+  const i = ids.indexOf(messageId);
+  if (i < 0) return false;
+  _gal = { conv, ids, i };
+  showGalleryItem();
+  return true;
+}
+async function showGalleryItem() {
+  const g = _gal; if (!g) return;
+  const m = (state.msgs[g.conv] || []).find(x => x.messageId === g.ids[g.i]);
+  if (!m || !m.att) return;
+  const att = m.att, isVideo = String(att.mime || '').startsWith('video/');
+  let url;
+  try {
+    if (MediaE2E.isEnc(att)) { MediaE2E.remember(att); url = (await MediaE2E.getPlain(att)).url; }
+    else url = fileUrl(att.fileId);
+  } catch (_) { toast("\u26A0 Couldn't open it"); return; }
+  if (_gal !== g || g.ids[g.i] !== m.messageId) return;     // moved on meanwhile
+  openLightbox(url, att.name || '', isVideo);
+  const lb = document.getElementById('lightbox');
+  lb.classList.toggle('gallery', g.ids.length > 1);
+  const cnt = document.getElementById('lbCount');
+  if (cnt) cnt.textContent = g.ids.length > 1 ? (g.i + 1) + ' / ' + g.ids.length : '';
+}
+function galleryStep(d) {
+  const g = _gal; if (!g || g.ids.length < 2) return;
+  g.i = (g.i + d + g.ids.length) % g.ids.length;
+  const vid = document.getElementById('lbVideo');
+  if (vid) { try { vid.pause(); } catch (_) {} }
+  showGalleryItem();
+}
+(function galleryKeysAndSwipe() {
+  document.addEventListener('keydown', (e) => {
+    if (!_gal || !document.getElementById('lightbox')?.classList.contains('visible')) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); galleryStep(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); galleryStep(1); }
+  });
+  let sx = 0, sy = 0, one = false;
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  lb.addEventListener('touchstart', (e) => { one = e.touches.length === 1; if (one) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
+  lb.addEventListener('touchend', (e) => {
+    if (!one || !_gal || (typeof _lbScale !== 'undefined' && _lbScale > 1.01)) return;
+    const t = e.changedTouches[0]; const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) galleryStep(dx < 0 ? 1 : -1);
+  }, { passive: true });
+})();
+
 function openLightbox(url, name, isVideo) {
   const eb = document.getElementById('lbEdit');
   if (eb) eb.style.display = isVideo ? 'none' : '';
@@ -7193,9 +7280,23 @@ async function toggleFilesDrawer() {
   const list = document.getElementById('fdList');
   // Built from this chat's messages: encrypted files are only "file" on the server, and the
   // keys to open them are in the messages.
-  const files = (!isGroup(conv) && state.lockedPeers.has(conv)) ? [] :
+  const all = (!isGroup(conv) && state.lockedPeers.has(conv)) ? [] :
     (state.msgs[conv] || []).filter(m => m.att && m.att.fileId && !m.deleted && !state.lockedPeers.has(m.from)).slice().reverse();
-  list.innerHTML = files.map(m => {
+  const isMedia = (m) => /^(image|video)\//.test(String(m.att.mime || ''));
+  const media = all.filter(isMedia), files = all.filter(m => !isMedia(m));
+  // Photos and videos: real pictures in a row you scroll sideways; click one to open it and
+  // keep going with the arrows (or swipe)
+  const tiles = media.map(m => {
+    const f = m.att, video = String(f.mime || '').startsWith('video/'), enc = MediaE2E.isEnc(f);
+    let pic;
+    if (!video) pic = enc ? `<img alt="" data-th-fid="${esc(f.fileId)}">` : `<img alt="" loading="lazy" src="${esc(fileUrl(f.fileId))}">`;
+    else if (f.th) pic = `<img alt="" src="data:image/jpeg;base64,${esc(f.th)}">`;
+    else if (!enc) pic = `<video muted playsinline preload="metadata" src="${esc(fileUrl(f.fileId))}#t=0.1"></video>`;
+    else pic = '';
+    return `<button type="button" class="fd-tile" data-gal="${esc(m.messageId)}" title="${esc(f.name || '')}">${pic}${video ? `<span class="fd-play">${ic('play')}</span>` : ''}</button>`;
+  }).join('');
+  const mediaHtml = media.length ? `<div class="fd-sec">Photos and videos (${media.length})</div><div class="fd-media">${tiles}</div>` : '';
+  list.innerHTML = mediaHtml + (files.length && media.length ? '<div class="fd-sec">Files</div>' : '') + files.map(m => {
     const f = m.att, mt = String(f.mime || '');
     const icon = ic(mt.startsWith('image/') ? 'image' : mt.startsWith('video/') ? 'film' : mt.startsWith('audio/') ? 'music' : 'file');
     const link = MediaE2E.isEnc(f)
@@ -7205,10 +7306,20 @@ async function toggleFilesDrawer() {
       <div style="min-width:0"><div style="word-break:break-all">${esc(f.name)}</div>
       <div style="color:var(--text-dim);font-size:11px">${fmtSize(f.size)} · ${esc(m.sent ? 'You' : displayName(m.from))}</div></div>
       ${link}</div>`;
-  }).join('') || '<div style="padding:14px;color:var(--text-dim)">No shared files loaded in this chat yet</div>';
+  }).join('');
+  if (!all.length) list.innerHTML = '<div style="padding:14px;color:var(--text-dim)">No shared files loaded in this chat yet</div>';
   list.querySelectorAll('[data-enc-dl]').forEach(a => a.onclick = (e) => {
     e.preventDefault(); const att = MediaE2E.atts.get(a.dataset.encDl); if (att) MediaE2E.download(att);
   });
+  list.querySelectorAll('[data-gal]').forEach(b => b.onclick = () => openGallery(conv, b.dataset.gal));
+  // encrypted photos: decrypted here for the pictures (one at a time)
+  (async () => {
+    for (const im of list.querySelectorAll('img[data-th-fid]')) {
+      const att = MediaE2E.atts.get(im.dataset.thFid); if (!att) continue;
+      try { im.src = (await MediaE2E.getPlain(att)).url; } catch (_) {}
+      if (!document.getElementById('filesDrawer').classList.contains('visible')) break;
+    }
+  })();
 }
 
 /* ═══════════════════════════════════════════════════════════════

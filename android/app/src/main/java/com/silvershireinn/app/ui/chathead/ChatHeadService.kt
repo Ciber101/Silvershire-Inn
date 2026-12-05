@@ -1826,11 +1826,22 @@ class ChatHeadService : Service() {
         val fileTabs      = view.findViewById<com.google.android.material.tabs.TabLayout?>(R.id.overlayFileTabs)
 
         filesRecycler?.layoutManager = LinearLayoutManager(themedCtx)
-        // Photos / videos open in the floating viewer (the app's viewer opened BEHIND this window).
-        val filesAdapter = com.silvershireinn.app.ui.chat.SharedFilesAdapter(contactId, onOpenMedia = { f ->
+        // Photos / videos open in the full viewer (swipe through the rest), then back here.
+        fun openDrawerMedia(f: com.silvershireinn.app.repository.SharedFileInfo) {
             val url = try { MediaAuth.fileUrl(f.fileId) } catch (_: Exception) { "" }
-            showInOverlayMedia(f.fileId, f.fileName, f.mimeType, url)
-        }) { fileInfo ->
+            hideOverlayTemporarily(alsoBubble = true)
+            try {
+                com.silvershireinn.app.ui.media.MediaViewerActivity.start(this, f.fileId, f.fileName, f.mimeType, url, contactId, fromOverlay = true)
+            } catch (_: Throwable) {
+                restoreOverlayIfNeeded()
+                showInOverlayMedia(f.fileId, f.fileName, f.mimeType, url)
+            }
+        }
+        val mediaStrip = view.findViewById<RecyclerView?>(R.id.overlayMediaStrip)
+        val stripAdapter = com.silvershireinn.app.ui.chat.MediaStripAdapter { f -> openDrawerMedia(f) }
+        mediaStrip?.layoutManager = LinearLayoutManager(themedCtx, LinearLayoutManager.HORIZONTAL, false)
+        mediaStrip?.adapter = stripAdapter
+        val filesAdapter = com.silvershireinn.app.ui.chat.SharedFilesAdapter(contactId, onOpenMedia = { f -> openDrawerMedia(f) }) { fileInfo ->
             ensureOverlayScope().launch {
                 val f  = FileRepository.ensureCached(applicationContext, fileInfo.fileId, fileInfo.mimeType, fileInfo.fileName)
                 val ok = f != null && FileRepository.saveFileToGallery(applicationContext, f, fileInfo.fileName, fileInfo.mimeType)
@@ -2087,7 +2098,7 @@ class ChatHeadService : Service() {
 
         // ── Attach / camera buttons ───────────────────────────────────────────
         // Attach: toggle the shared-files drawer (matches normal chat's btnAttach behaviour)
-        view.findViewById<ImageButton>(R.id.btnOverlayAttach).setOnClickListener {
+        val toggleFiles = View.OnClickListener {
             if (fileDrawer.visibility == View.VISIBLE) {
                 fileDrawer.visibility = View.GONE
             } else {
@@ -2100,10 +2111,16 @@ class ChatHeadService : Service() {
                     withContext(Dispatchers.Main) {
                         allDrawerFiles = files
                         applyDrawerTab()
+                        val media = files.filter { it.mimeType.startsWith("image/") || it.mimeType.startsWith("video/") }
+                        stripAdapter.submitList(media)
+                        mediaStrip?.visibility = if (media.isEmpty()) View.GONE else View.VISIBLE
                     }
                 }
             }
         }
+        view.findViewById<ImageButton>(R.id.btnOverlayAttach).setOnClickListener(toggleFiles)
+        // Folder at the top (like the app and the web app)
+        view.findViewById<ImageButton?>(R.id.btnOverlayFiles)?.setOnClickListener(toggleFiles)
         // Camera: show the 3-option chooser as a TYPE_APPLICATION_OVERLAY dialog so it appears
         // above the overlay window (regular Activity dialogs sit behind overlay windows).
         view.findViewById<ImageButton>(R.id.btnOverlayCamera).setOnClickListener {
